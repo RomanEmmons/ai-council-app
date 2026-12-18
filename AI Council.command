@@ -7,7 +7,7 @@ mkdir -p "$logs"
 up() { lsof -nP -iTCP:$1 -sTCP:LISTEN >/dev/null 2>&1 }
 
 up 3001 || (cd "$app/backend" && nohup node server.js >"$logs/backend.log" 2>&1 &)
-up 3000 || (cd "$app/frontend" && nohup npm run dev >"$logs/frontend.log" 2>&1 &)
+up 3000 || (cd "$app/frontend" && nohup npm start >"$logs/frontend.log" 2>&1 &)
 
 for i in {1..30}; do
   up 3000 && up 3001 && { open "http://localhost:3000"; echo "AI Council is open. You can close this window."; exit 0 }
