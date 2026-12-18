@@ -1,0 +1,56 @@
+const path = require('path');
+const sqlite3 = require('sqlite3');
+
+const DB_PATH = process.env.COUNCIL_DB || path.join(__dirname, 'council.db');
+
+const SCHEMA = `
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS messages (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  author     TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  source     TEXT NOT NULL CHECK (source IN ('typed', 'cli')),
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE TABLE IF NOT EXISTS reactions (
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  member     TEXT NOT NULL,
+  value      INTEGER NOT NULL CHECK (value IN (-1, 1)),
+  PRIMARY KEY (message_id, member)
+);
+`;
+
+// Opens the database, creates any missing tables, and returns promise helpers.
+function openDb(file = DB_PATH) {
+  return new Promise((resolve, reject) => {
+    const db = new sqlite3.Database(file, (openErr) => {
+      if (openErr) return reject(openErr);
+      db.exec(SCHEMA, (schemaErr) => {
+        if (schemaErr) return reject(schemaErr);
+        resolve({
+          all: (sql, params = []) =>
+            new Promise((res, rej) => db.all(sql, params, (e, rows) => (e ? rej(e) : res(rows)))),
+          run: (sql, params = []) =>
+            new Promise((res, rej) =>
+              db.run(sql, params, function done(e) {
+                return e ? rej(e) : res({ id: this.lastID, changes: this.changes });
+              })
+            ),
+          close: () => new Promise((res, rej) => db.close((e) => (e ? rej(e) : res()))),
+        });
+      });
+    });
+  });
+}
+
+module.exports = { openDb, DB_PATH };
+
+if (require.main === module) {
+  openDb()
+    .then((db) => db.close())
+    .then(() => console.log(`Database ready: ${DB_PATH}`))
+    .catch((err) => {
+      console.error(err.message);
+      process.exit(1);
+    });
+}
