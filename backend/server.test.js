@@ -105,6 +105,37 @@ test('councilors see reactions and can add their own', async (t) => {
   assert.deepEqual(messages[1].likes, []);
 });
 
+test('images are stored, served and given to the councilor', async (t) => {
+  const db = await openDb(':memory:');
+  let seen;
+  const app = await createApp({ db, ask: async (member, history) => { seen = history; return 'ok'; } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  const { port } = server.address();
+  t.after(async () => { server.close(); await db.close(); });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpUXwAAAABJRU5ErkJggg==', 'base64');
+  const send = (name, data) => call(port, 'POST', '/api/messages', {
+    body: { author: 'Roman', body: '', files: [{ name, data: data.toString('base64') }] },
+  });
+
+  assert.equal((await send('shot.png', png)).status, 201);
+  assert.equal((await send('fake.png', Buffer.from('not an image'))).status, 422);
+  const [file] = (await call(port, 'GET', '/api/messages')).body.messages[0].files;
+  assert.equal(file.mime, 'image/png');
+  const served = await new Promise((resolve) => {
+    http.get({ host: '127.0.0.1', port, path: `/api/attachments/${file.id}/image`, headers: { host: 'localhost:3001' } }, (res) => {
+      const chunks = [];
+      res.on('data', (d) => chunks.push(d));
+      res.on('end', () => resolve({ type: res.headers['content-type'], data: Buffer.concat(chunks) }));
+    });
+  });
+  assert.equal(served.type, 'image/png');
+  assert.deepEqual(served.data, png);
+  await call(port, 'POST', '/api/ai/claude', { body: {} });
+  assert.deepEqual(seen[0].files[0].data, png);
+  assert.match(buildPrompt('claude', seen), /<<< IMAGE shot.png: attached image 1 >>>/);
+});
+
 test('attached files reach the councilor as text', async (t) => {
   const db = await openDb(':memory:');
   let seen;

@@ -62,7 +62,7 @@ async function createApp({ db, ask = askCouncilor }) {
   async function listMessages() {
     const messages = await db.all('SELECT * FROM messages ORDER BY id');
     const reactions = await db.all('SELECT * FROM reactions ORDER BY member');
-    const files = await db.all('SELECT message_id, name, truncated, length(text) AS chars FROM attachments ORDER BY id');
+    const files = await db.all('SELECT id, message_id, name, truncated, mime, length(text) AS chars FROM attachments ORDER BY id');
     return messages.map((m) => ({
       ...m,
       files: files.filter((f) => f.message_id === m.id),
@@ -73,6 +73,13 @@ async function createApp({ db, ask = askCouncilor }) {
 
   app.get('/api/messages', route(async (req, res) => {
     res.json({ messages: await listMessages(), busy: [...busy] });
+  }));
+
+  app.get('/api/attachments/:id/image', route(async (req, res) => {
+    const [image] = await db.all('SELECT mime, data FROM attachments WHERE id = ? AND mime IS NOT NULL', [Number(req.params.id)]);
+    if (!image) return res.status(404).json({ error: 'No such image' });
+    res.set({ 'Content-Type': image.mime, 'X-Content-Type-Options': 'nosniff' });
+    return res.send(image.data);
   }));
 
   app.post('/api/messages', route(async (req, res) => {
@@ -96,8 +103,8 @@ async function createApp({ db, ask = askCouncilor }) {
     );
     for (const f of attached) {
       await db.run(
-        'INSERT INTO attachments (message_id, name, text, truncated) VALUES (?, ?, ?, ?)',
-        [id, f.name, f.text, f.truncated]
+        'INSERT INTO attachments (message_id, name, text, truncated, mime, data) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, f.name, f.text, f.truncated, f.mime || null, f.data || null]
       );
     }
     return res.status(201).json({ id });

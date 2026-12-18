@@ -32,5 +32,6 @@ select { font: inherit; color: var(--text); background: var(--card); border: 1px
 .attach { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 1 0 100%; }
 .attach input[type='file'] { font-size: 12px; max-width: 230px; }
 .attach textarea { min-width: 200px; }
+.shot { display: block; max-width: 100%; max-height: 240px; border-radius: 6px; margin: 4px 0; }
 .file { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
 .error { color: #d92d20; margin: 0; white-space: pre-wrap; flex: 1 0 100%; }

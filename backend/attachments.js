@@ -4,9 +4,13 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 
-const TYPES = ['.pdf', '.csv', '.tsv', '.txt', '.md'];
+const IMAGE_TYPES = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp',
+};
+const TYPES = ['.pdf', '.csv', '.tsv', '.txt', '.md', ...Object.keys(IMAGE_TYPES)];
 const MAX_FILES = 5;
 const MAX_BYTES = 15 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // the largest the councilors' models accept
 const MAX_CHARS = 100_000;
 
 class AttachmentError extends Error {}
@@ -58,6 +62,16 @@ async function toText(name, data) {
   }
 }
 
+// Looks at the first bytes, so a renamed file is not passed off as an image.
+function imageMime(data) {
+  const head = data.subarray(0, 12).toString('latin1');
+  if (head.startsWith('\x89PNG\r\n')) return 'image/png';
+  if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+  if (head.startsWith('GIF8')) return 'image/gif';
+  if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return 'image/webp';
+  return null;
+}
+
 async function readAttachments(files = []) {
   if (!Array.isArray(files) || files.length > MAX_FILES) {
     throw new AttachmentError(`Attach up to ${MAX_FILES} files per message`);
@@ -65,6 +79,13 @@ async function readAttachments(files = []) {
   const results = [];
   for (const file of files) {
     const { name, data } = await load(file);
+    if (IMAGE_TYPES[path.extname(name).toLowerCase()]) {
+      const mime = imageMime(data);
+      if (!mime) throw new AttachmentError(`${name}: this is not a PNG, JPEG, GIF or WebP image`);
+      if (data.length > MAX_IMAGE_BYTES) throw new AttachmentError(`${name} is over 5 MB`);
+      results.push({ name, text: '', truncated: 0, mime, data });
+      continue;
+    }
     const text = (await toText(name, data)).replaceAll('\0', '').trim();
     if (!text) throw new AttachmentError(`${name}: no readable text (a scanned PDF needs OCR first)`);
     results.push({ name, text: text.slice(0, MAX_CHARS), truncated: text.length > MAX_CHARS ? 1 : 0 });

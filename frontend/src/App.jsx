@@ -51,6 +51,13 @@ export default function App() {
     bottom.current?.scrollIntoView({ block: 'end' });
   }, [messages.length]);
 
+  // Pasted screenshots and dropped files join whatever is already chosen.
+  function addFiles(event, list) {
+    if (member !== 'Roman' || !list?.length) return;
+    event.preventDefault();
+    setUploads((current) => [...current, ...list]);
+  }
+
   async function send(event) {
     event.preventDefault();
     if ((!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)) return;
@@ -151,11 +158,15 @@ export default function App() {
               <span>{m.source === 'cli' ? 'from CLI' : 'typed'}</span>
             </div>
             <p>{m.body}</p>
-            {m.files.map((f, i) => (
+            {m.files.map((f, i) => (f.mime ? (
+              <a key={i} href={`${api.defaults.baseURL}/attachments/${f.id}/image`} target="_blank" rel="noreferrer">
+                <img className="shot" src={`${api.defaults.baseURL}/attachments/${f.id}/image`} alt={f.name} />
+              </a>
+            ) : (
               <div className="file" key={i}>
                 📎 {f.name} ({f.chars.toLocaleString()} characters{f.truncated ? ', cut off' : ''})
               </div>
-            ))}
+            )))}
             <div className="reactions">
               {[[1, '👍', m.likes, 'like'], [-1, '👎', m.dislikes, 'dislike']].map(([value, icon, who, label]) => (
                 <button
@@ -175,7 +186,10 @@ export default function App() {
         <div ref={bottom} />
       </main>
 
-      <footer>
+      <footer
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); addFiles(e, [...e.dataTransfer.files]); }}
+      >
         {offline && <p className="error">Cannot reach the backend. Is it running?</p>}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="ask">
@@ -214,10 +228,15 @@ export default function App() {
               ref={picker}
               type="file"
               multiple
-              accept=".pdf,.csv,.tsv,.txt,.md"
+              accept=".pdf,.csv,.tsv,.txt,.md,.png,.jpg,.jpeg,.gif,.webp"
               aria-label="Attach files"
-              onChange={(e) => setUploads([...e.target.files])}
+              onChange={(e) => { addFiles(e, [...e.target.files]); e.target.value = ''; }}
             />
+            {uploads.map((file, i) => (
+              <button type="button" key={i} title="Remove" onClick={() => setUploads(uploads.filter((_, j) => j !== i))}>
+                {file.name} ✕
+              </button>
+            ))}
             <textarea
               aria-label="File paths"
               rows={1}
@@ -234,6 +253,7 @@ export default function App() {
             value={draft}
             placeholder={`Message as ${member} (Enter sends, Shift+Enter for a new line)`}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={(e) => addFiles(e, [...e.clipboardData.files])}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
             }}
