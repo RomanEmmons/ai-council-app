@@ -5,12 +5,26 @@ import { Tooltip } from 'react-tooltip';
 const api = axios.create({ baseURL: 'http://127.0.0.1:3001/api' });
 const MEMBERS = ['Roman', 'codex', 'gemix', 'claude'];
 const AI_MEMBERS = ['claude', 'codex', 'gemix'];
+const toBase64 = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+});
 const errorText = (err) => err.response?.data?.error || 'Cannot reach the backend. Is it running?';
 
 export default function App() {
   const [member, setMember] = useState('Roman');
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
+  const [to, setTo] = useState('all');
+  const [rounds, setRounds] = useState(2);
+  const [discussing, setDiscussing] = useState(false);
+  const stopped = useRef(false);
+  const [uploads, setUploads] = useState([]);
+  const [paths, setPaths] = useState('');
+  const picker = useRef(null);
+  const hasFiles = member === 'Roman' && (uploads.length > 0 || paths.trim() !== '');
   const [busy, setBusy] = useState([]);
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
@@ -39,28 +53,69 @@ export default function App() {
 
   async function send(event) {
     event.preventDefault();
-    if (!draft.trim()) return;
+    if ((!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)) return;
+    const body = draft;
+    setDraft('');
+    setError('');
+    let id;
     try {
       // axios sends a JSON content type, which the backend requires.
-      await api.post('/messages', { author: member, body: draft });
-      setDraft('');
-      setError('');
+      const files = member !== 'Roman' ? [] : [
+        ...(await Promise.all(uploads.map(async (f) => ({ name: f.name, data: await toBase64(f) })))),
+        ...paths.split('\n').filter((p) => p.trim()).map((path) => ({ path })),
+      ];
+      ({ data: { id } } = await api.post('/messages', { author: member, body, files }));
+      if (member === 'Roman') {
+        setUploads([]);
+        setPaths('');
+        if (picker.current) picker.current.value = '';
+      }
     } catch (err) {
+      setDraft(body);
       setError(errorText(err));
+      return;
     }
     refresh();
+    // Only your own messages call the councilors. Each sees the chat up to this
+    // message, so none of them reads another's answer first.
+    if (member === 'Roman') discuss(to === 'all' ? AI_MEMBERS : [to], id);
   }
 
-  async function ask(name) {
-    setBusy((b) => [...b, name]);
-    setError('');
-    try {
-      await api.post(`/ai/${name}`, {});
-    } catch (err) {
-      setError(errorText(err));
+  // First replies run together and unseen by each other. Then the councilors
+  // take turns reading the chat and answering, until all pass, the round limit
+  // is reached, or Stop is pressed.
+  async function discuss(names, id) {
+    stopped.current = false;
+    setDiscussing(true);
+    // A councilor you picked by name must answer; with all three, any may pass.
+    const first = await Promise.all(names.map((name) => ask(name, { upTo: id, optional: names.length > 1 })));
+    for (let round = 0; round < rounds && names.length > 1 && first.some(Boolean); round += 1) {
+      let posted = 0;
+      for (const name of names) {
+        if (stopped.current) break;
+        if (await ask(name, { discuss: true })) posted += 1;
+      }
+      if (stopped.current || !posted) break;
     }
-    refresh();
+    setDiscussing(false);
   }
+
+  // Returns true when the councilor posted a message.
+  async function ask(name, options = {}) {
+    setBusy((b) => [...b, name]);
+    try {
+      const { data } = await api.post(`/ai/${name}`, options);
+      return !data.passed;
+    } catch (err) {
+      const text = errorText(err);
+      setError((current) => (current ? `${current}\n${text}` : text));
+      return false;
+    } finally {
+      await refresh();
+    }
+  }
+
+  const waiting = discussing || busy.length > 0;
 
   async function react(message, value) {
     const mine = value === 1 ? message.likes : message.dislikes;
@@ -96,6 +151,11 @@ export default function App() {
               <span>{m.source === 'cli' ? 'from CLI' : 'typed'}</span>
             </div>
             <p>{m.body}</p>
+            {m.files.map((f, i) => (
+              <div className="file" key={i}>
+                📎 {f.name} ({f.chars.toLocaleString()} characters{f.truncated ? ', cut off' : ''})
+              </div>
+            ))}
             <div className="reactions">
               {[[1, '👍', m.likes, 'like'], [-1, '👎', m.dislikes, 'dislike']].map(([value, icon, who, label]) => (
                 <button
@@ -120,15 +180,57 @@ export default function App() {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="ask">
           {AI_MEMBERS.map((name) => (
-            <button key={name} className={`chip ${name}`} disabled={busy.includes(name) || !messages.length} onClick={() => ask(name)}>
+            <button key={name} className={`chip ${name}`} disabled={discussing || busy.includes(name) || !messages.length} onClick={() => { setError(''); ask(name); }}>
               {busy.includes(name) ? `${name} is thinking…` : `Ask ${name}`}
             </button>
           ))}
         </div>
+        {member === 'Roman' && (
+          <label className="to">
+            Send to{' '}
+            <select value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="all">all three</option>
+              {AI_MEMBERS.map((name) => <option key={name} value={name}>only {name}</option>)}
+            </select>
+            {to === 'all' && (
+              <>
+                {' '}Discussion rounds{' '}
+                <select value={rounds} onChange={(e) => setRounds(Number(e.target.value))}>
+                  {[0, 1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </>
+            )}
+            {discussing && (
+              <>
+                {' '}
+                <button type="button" onClick={() => { stopped.current = true; }}>Stop discussion</button>
+              </>
+            )}
+          </label>
+        )}
+        {member === 'Roman' && (
+          <div className="attach">
+            <input
+              ref={picker}
+              type="file"
+              multiple
+              accept=".pdf,.csv,.tsv,.txt,.md"
+              aria-label="Attach files"
+              onChange={(e) => setUploads([...e.target.files])}
+            />
+            <textarea
+              aria-label="File paths"
+              rows={1}
+              value={paths}
+              placeholder="Or paste file paths, one per line"
+              onChange={(e) => setPaths(e.target.value)}
+            />
+          </div>
+        )}
         <form onSubmit={send}>
           <textarea
             aria-label="Message"
-            rows={3}
+            rows={2}
             value={draft}
             placeholder={`Message as ${member} (Enter sends, Shift+Enter for a new line)`}
             onChange={(e) => setDraft(e.target.value)}
@@ -136,7 +238,7 @@ export default function App() {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
             }}
           />
-          <button type="submit" disabled={!draft.trim()}>Send</button>
+          <button type="submit" disabled={(!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)}>Send</button>
         </form>
       </footer>
       <Tooltip id="who" />

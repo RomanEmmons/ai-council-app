@@ -1,6 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { buildPrompt } = require('./councilors');
 const { openDb } = require('./dbSetup');
 const { createApp } = require('./server');
 
@@ -24,7 +28,10 @@ function call(port, method, path, { body, headers = {} } = {}) {
 
 test('messages, reactions, AI replies and access checks', async (t) => {
   const db = await openDb(':memory:');
-  const ask = async (member) => {
+  let seen;
+  const ask = async (member, history, { discuss, optional }) => {
+    if ((discuss || optional) && member === 'claude') return 'PASS.';
+    seen = history.map((m) => m.author);
     if (member === 'codex') throw new Error('codex failed');
     return `reply from ${member}`;
   };
@@ -40,6 +47,15 @@ test('messages, reactions, AI replies and access checks', async (t) => {
   assert.equal((await call(port, 'POST', '/api/ai/claude', { body: {} })).status, 201);
   assert.equal((await call(port, 'POST', '/api/ai/codex', { body: {} })).status, 502);
 
+  await call(port, 'POST', '/api/ai/gemix', { body: { upTo: sent.body.id } });
+  assert.deepEqual(seen, ['Roman']); // claude's earlier reply is hidden
+
+  const passed = await call(port, 'POST', '/api/ai/claude', { body: { discuss: true } });
+  assert.deepEqual(passed.body, { passed: true }); // nothing is posted
+
+  const skipped = await call(port, 'POST', '/api/ai/claude', { body: { optional: true } });
+  assert.deepEqual(skipped.body, { passed: true });
+
   const react = (member, value) =>
     call(port, 'POST', `/api/messages/${sent.body.id}/reaction`, { body: { member, value } });
   await react('claude', 1);
@@ -47,7 +63,7 @@ test('messages, reactions, AI replies and access checks', async (t) => {
   await react('gemix', -1); // changing a reaction replaces it
 
   const { messages } = (await call(port, 'GET', '/api/messages')).body;
-  assert.deepEqual(messages.map((m) => [m.author, m.source]), [['Roman', 'typed'], ['claude', 'cli']]);
+  assert.deepEqual(messages.map((m) => [m.author, m.source]), [['Roman', 'typed'], ['claude', 'cli'], ['gemix', 'cli']]);
   assert.deepEqual(messages[0].likes, ['claude']);
   assert.deepEqual(messages[0].dislikes, ['gemix']);
 
@@ -55,4 +71,31 @@ test('messages, reactions, AI replies and access checks', async (t) => {
   assert.equal((await call(port, 'GET', '/api/messages', { headers: { origin: 'https://evil.example' } })).status, 403);
   assert.equal((await call(port, 'GET', '/api/messages', { headers: { host: 'evil.example' } })).status, 403);
   assert.equal((await call(port, 'POST', '/api/ai/claude')).status, 415);
+});
+
+test('attached files reach the councilor as text', async (t) => {
+  const db = await openDb(':memory:');
+  let seen;
+  const app = await createApp({ db, ask: async (member, history) => { seen = history; return 'ok'; } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  const { port } = server.address();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'council-test-'));
+  t.after(async () => { server.close(); await db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const csv = path.join(dir, 'sales data.csv');
+  fs.writeFileSync(csv, 'region,total\nwest,42\n');
+  fs.writeFileSync(path.join(dir, 'secret.env'), 'KEY=1');
+  fs.symlinkSync(path.join(dir, 'secret.env'), path.join(dir, 'link.csv'));
+  const send = (files, author = 'Roman') => call(port, 'POST', '/api/messages', { body: { author, body: '', files } });
+
+  assert.equal((await send([{ path: `'${csv}'` }, { name: 'n.txt', data: Buffer.from('note').toString('base64') }])).status, 201);
+  await call(port, 'POST', '/api/ai/claude', { body: {} });
+  assert.deepEqual(seen[0].files.map((f) => [f.name, f.text]), [['sales data.csv', 'region,total\nwest,42'], ['n.txt', 'note']]);
+  assert.match(buildPrompt('claude', seen), /<<< FILE sales data.csv >>>\nregion,total/);
+
+  for (const bad of [path.join(dir, 'secret.env'), path.join(dir, 'link.csv'), path.join(dir, 'missing.csv'), 'relative.csv']) {
+    assert.equal((await send([{ path: bad }])).status, 422, bad);
+  }
+  assert.equal((await send([{ path: csv }], 'claude')).status, 422);
 });

@@ -18,6 +18,13 @@ CREATE TABLE IF NOT EXISTS reactions (
   value      INTEGER NOT NULL CHECK (value IN (-1, 1)),
   PRIMARY KEY (message_id, member)
 );
+CREATE TABLE IF NOT EXISTS attachments (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  truncated  INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 // Opens the database, creates any missing tables, and returns promise helpers.
