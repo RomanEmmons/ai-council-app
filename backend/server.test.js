@@ -73,6 +73,38 @@ test('messages, reactions, AI replies and access checks', async (t) => {
   assert.equal((await call(port, 'POST', '/api/ai/claude')).status, 415);
 });
 
+test('councilors see reactions and can add their own', async (t) => {
+  const db = await openDb(':memory:');
+  let seen;
+  let reply;
+  const app = await createApp({ db, ask: async (member, history) => { seen = history; return reply; } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  const { port } = server.address();
+  t.after(async () => { server.close(); await db.close(); });
+  const list = async () => (await call(port, 'GET', '/api/messages')).body.messages;
+
+  const { id } = (await call(port, 'POST', '/api/messages', { body: { author: 'Roman', body: 'hi' } })).body;
+  reply = `I agree.\nLIKE #${id}\nLIKE #999`;
+  await call(port, 'POST', '/api/ai/codex', { body: {} });
+  let messages = await list();
+  assert.equal(messages[1].body, 'I agree.');
+  assert.deepEqual(messages[0].likes, ['codex']);
+
+  reply = `PASS\nDISLIKE #${messages[1].id}`;
+  const passed = await call(port, 'POST', '/api/ai/gemix', { body: { discuss: true } });
+  assert.deepEqual(passed.body, { passed: true });
+  assert.match(buildPrompt('gemix', seen), /Roman \(liked by codex\): hi/);
+  messages = await list();
+  assert.deepEqual(messages[1].dislikes, ['gemix']);
+
+  reply = `LIKE #${messages[1].id}`; // own message: ignored, and nothing is posted
+  await call(port, 'POST', '/api/ai/codex', { body: {} });
+  messages = await list();
+  assert.equal(messages.length, 2);
+  assert.deepEqual(messages[1].likes, []);
+});
+
 test('attached files reach the councilor as text', async (t) => {
   const db = await openDb(':memory:');
   let seen;

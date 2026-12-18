@@ -10,6 +10,19 @@ const HISTORY_LIMIT = 40;
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
 
+function splitReactions(reply) {
+  const lines = reply.trim().split('\n');
+  const votes = [];
+  const voteIn = (line) => /^(LIKE|DISLIKE) #(\d+)$/i.exec(line.trim());
+  const take = (vote) => vote && votes.push([Number(vote[2]), vote[1].toUpperCase() === 'LIKE' ? 1 : -1]);
+  // Models sometimes lead with their reaction, so both ends are read. The last one wins.
+  while (lines.length && (voteIn(lines[0]) || !lines[0].trim())) take(voteIn(lines.shift()));
+  const tail = [];
+  while (lines.length && (voteIn(lines[lines.length - 1]) || !lines[lines.length - 1].trim())) tail.unshift(lines.pop());
+  tail.forEach((line) => take(voteIn(line)));
+  return { body: lines.join('\n').trim(), votes };
+}
+
 async function createApp({ db, ask = askCouncilor }) {
   const app = express();
   const busy = new Set();
@@ -33,6 +46,18 @@ async function createApp({ db, ask = askCouncilor }) {
   app.use((req, res, next) => (req.path === '/api/messages' ? large : small)(req, res, next));
 
   const route = (handler) => (req, res, next) => handler(req, res).catch(next);
+
+  async function setReaction(id, member, value) {
+    if (value === 0) {
+      await db.run('DELETE FROM reactions WHERE message_id = ? AND member = ?', [id, member]);
+    } else {
+      await db.run(
+        `INSERT INTO reactions (message_id, member, value) VALUES (?, ?, ?)
+         ON CONFLICT (message_id, member) DO UPDATE SET value = excluded.value`,
+        [id, member, value]
+      );
+    }
+  }
 
   async function listMessages() {
     const messages = await db.all('SELECT * FROM messages ORDER BY id');
@@ -93,7 +118,14 @@ async function createApp({ db, ask = askCouncilor }) {
       const files = await db.all('SELECT * FROM attachments WHERE message_id BETWEEN ? AND ? ORDER BY id', [
         history[0].id, history[history.length - 1].id,
       ]);
-      for (const m of history) m.files = files.filter((f) => f.message_id === m.id);
+      const reactions = await db.all('SELECT * FROM reactions WHERE message_id BETWEEN ? AND ? ORDER BY member', [
+        history[0].id, history[history.length - 1].id,
+      ]);
+      for (const m of history) {
+        m.files = files.filter((f) => f.message_id === m.id);
+        m.likes = reactions.filter((r) => r.message_id === m.id && r.value === 1).map((r) => r.member);
+        m.dislikes = reactions.filter((r) => r.message_id === m.id && r.value === -1).map((r) => r.member);
+      }
       let reply;
       const discuss = req.body?.discuss === true;
       const optional = req.body?.optional === true;
@@ -102,11 +134,16 @@ async function createApp({ db, ask = askCouncilor }) {
       } catch (err) {
         return res.status(502).json({ error: err.message });
       }
+      // Reaction lines at the end of a reply are recorded and left out of the message.
+      const { body, votes } = splitReactions(reply);
+      for (const [id, value] of votes) {
+        if (history.some((m) => m.id === id && m.author !== member)) await setReaction(id, member, value);
+      }
       // A councilor with nothing to add says PASS, which is not posted.
-      if ((discuss || optional) && /^\W*pass\W*$/i.test(reply)) return res.json({ passed: true });
+      if (!body || ((discuss || optional) && /^\W*pass\W*$/i.test(body))) return res.json({ passed: true });
       const { id } = await db.run(
         "INSERT INTO messages (author, body, source) VALUES (?, ?, 'cli')",
-        [member, reply]
+        [member, body]
       );
       return res.status(201).json({ id });
     } finally {
@@ -123,15 +160,7 @@ async function createApp({ db, ask = askCouncilor }) {
     }
     const found = await db.all('SELECT id FROM messages WHERE id = ?', [id]);
     if (!found.length) return res.status(404).json({ error: 'No such message' });
-    if (value === 0) {
-      await db.run('DELETE FROM reactions WHERE message_id = ? AND member = ?', [id, member]);
-    } else {
-      await db.run(
-        `INSERT INTO reactions (message_id, member, value) VALUES (?, ?, ?)
-         ON CONFLICT (message_id, member) DO UPDATE SET value = excluded.value`,
-        [id, member, value]
-      );
-    }
+    await setReaction(id, member, value);
     return res.json({ ok: true });
   }));
 
