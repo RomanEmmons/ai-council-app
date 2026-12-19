@@ -11,6 +11,29 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(file);
 });
+// Turns "#12" into a link when message 12 is in this chat.
+function linked(body, ids) {
+  return body.split(/(#\d+)/).map((part, i) => {
+    const id = Number(part.slice(1));
+    if (i % 2 === 0 || !ids.has(id)) return part;
+    return (
+      <a key={i} className="ref" href={`#message-${id}`} onClick={(e) => { e.preventDefault(); jumpTo(id); }}>
+        {part}
+      </a>
+    );
+  });
+}
+
+function jumpTo(id) {
+  const target = document.getElementById(`message-${id}`);
+  if (!target) return;
+  target.scrollIntoView({ block: 'center' });
+  // Restarts the highlight if the same message is picked twice.
+  target.classList.remove('found');
+  void target.offsetWidth;
+  target.classList.add('found');
+}
+
 const errorText = (err) => err.response?.data?.error || 'Cannot reach the backend. Is it running?';
 
 export default function App() {
@@ -186,6 +209,7 @@ export default function App() {
   }
 
   const waiting = discussing || busy.length > 0;
+  const ids = new Set(messages.map((m) => m.id));
 
   async function react(message, value) {
     const mine = value === 1 ? message.likes : message.dislikes;
@@ -257,13 +281,14 @@ export default function App() {
       >
         {!messages.length && <p className="empty">Type a question, then ask a councilor to answer.</p>}
         {messages.map((m) => (
-          <article key={m.id} className={m.author}>
+          <article key={m.id} id={`message-${m.id}`} className={m.author}>
             <div className="meta">
+              <span>#{m.id}</span>
               <strong>{m.author}</strong>
               <span>{new Date(m.created_at).toLocaleString()}</span>
               <span>{m.source === 'cli' ? 'from CLI' : 'typed'}</span>
             </div>
-            <p>{m.body}</p>
+            <p>{linked(m.body, ids)}</p>
             {m.files.map((f, i) => (f.mime ? (
               <a key={i} href={`${api.defaults.baseURL}/attachments/${f.id}/image`} target="_blank" rel="noreferrer">
                 <img className="shot" src={`${api.defaults.baseURL}/attachments/${f.id}/image`} alt={f.name} />

@@ -31,6 +31,9 @@ article { background: var(--card); border: 1px solid var(--line); border-left: 4
 .meta { display: flex; gap: 8px; font-size: 11px; color: var(--muted); align-items: baseline; }
 .meta strong { color: var(--c); font-size: 12px; }
 article p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 4px; }
+a.ref { color: inherit; font-weight: 600; text-decoration: underline; }
+article.found { animation: found 2s ease-out; }
+@keyframes found { from { box-shadow: 0 0 0 3px var(--text); } to { box-shadow: 0 0 0 3px transparent; } }
 .reactions button { font-size: 11px; padding: 0 7px; }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border-top: 1px solid var(--line); padding: 6px 0 8px; }
 form { display: flex; gap: 6px; flex: 1 0 100%; align-items: flex-end; }

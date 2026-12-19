@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { buildPrompt } = require('./councilors');
+const { COUNCILORS, askCouncilor, buildPrompt } = require('./councilors');
 const { openDb } = require('./dbSetup');
 const { createApp } = require('./server');
 
@@ -218,4 +218,60 @@ test('attached files reach the councilor as text', async (t) => {
     assert.equal((await send([{ path: bad }])).status, 422, bad);
   }
   assert.equal((await send([{ path: csv }], 'claude')).status, 422);
+});
+
+test('each councilor is started with web tools and nothing that touches this computer', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'council-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const value = (args, flag) => args[args.indexOf(flag) + 1];
+
+  const claude = COUNCILORS.claude('hi', dir, []).args;
+  assert.equal(value(claude, '--tools'), 'WebSearch,WebFetch');
+  assert.equal(value(claude, '--allowedTools'), 'WebSearch,WebFetch');
+  assert.match(value(claude, '--disallowedTools'), /localhost.*127\.0\.0\.1/);
+
+  const codex = COUNCILORS.codex('hi', dir, []).args;
+  assert.ok(codex.includes('web_search="live"'));
+  assert.equal(value(codex, '--sandbox'), 'read-only');
+  assert.ok(codex.includes('shell_tool'));
+
+  assert.ok(COUNCILORS.gemix('hi', dir, []).args.includes('--web'));
+});
+
+test('a shared URL reaches a councilor and the reply comes back into the chat', async (t) => {
+  // Stand-ins for the three command-line tools, so no model is called. Each one
+  // "opens" the URL it was given and reports it the way that tool reports replies.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'council-bin-'));
+  const script = `#!/usr/bin/env node
+const fs = require('fs');
+const args = process.argv.slice(2);
+const name = require('path').basename(process.argv[1]);
+const prompt = name === 'gemini' ? args.at(-1) : fs.readFileSync(0, 'utf8');
+const url = prompt.match(/https:\\/\\/example\\.com\\/[a-z]+/)?.[0];
+const reply = name + ' read ' + url;
+if (name === 'codex') fs.writeFileSync(args[args.indexOf('-o') + 1], reply);
+else console.log(reply);
+`;
+  for (const name of ['claude', 'codex', 'gemini']) fs.writeFileSync(path.join(bin, name), script, { mode: 0o755 });
+  const oldPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${oldPath}`;
+
+  const db = await openDb(':memory:');
+  const app = await createApp({ db, ask: askCouncilor });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  const { port } = server.address();
+  t.after(async () => {
+    process.env.PATH = oldPath;
+    fs.rmSync(bin, { recursive: true, force: true });
+    server.close();
+    await db.close();
+  });
+
+  await call(port, 'POST', '/api/messages', { body: { author: 'Roman', body: 'check https://example.com/page' } });
+  for (const member of ['claude', 'codex', 'gemix']) {
+    assert.equal((await call(port, 'POST', `/api/ai/${member}`, { body: {} })).status, 201);
+  }
+  const bodies = (await call(port, 'GET', '/api/messages')).body.messages.map((m) => m.body);
+  for (const name of ['claude', 'codex', 'gemini']) assert.ok(bodies.includes(`${name} read https://example.com/page`));
 });
