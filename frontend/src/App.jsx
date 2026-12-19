@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { Tooltip } from 'react-tooltip';
+import { enqueue, cancel } from './queue';
 
 const api = axios.create({ baseURL: 'http://127.0.0.1:3001/api' });
 const MEMBERS = ['Roman', 'codex', 'gemix', 'claude'];
@@ -47,6 +48,10 @@ function jumpTo(id) {
   void target.offsetWidth;
   target.classList.add('found');
 }
+
+// The newest discussion in each chat. A newer message ends the older one's rounds.
+const latest = new Map();
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const errorText = (err) => err.response?.data?.error || 'Cannot reach the backend. Is it running?';
 
@@ -169,7 +174,7 @@ export default function App() {
 
   async function send(event) {
     event.preventDefault();
-    if ((!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)) return;
+    if (!draft.trim() && !hasFiles) return;
     following.current = true;
     const body = draft;
     const conversation = shown.current;
@@ -204,19 +209,25 @@ export default function App() {
   // is reached, or Stop is pressed.
   // The replies stay in the chat the message was sent in, even if you switch.
   async function discuss(names, id, conversation) {
+    const turn = {};
+    latest.set(conversation, turn);
+    const over = () => latest.get(conversation) !== turn || stopped.current.has(conversation);
     stopped.current.delete(conversation);
     put(conversation, 'discussing', true);
     // A councilor you picked by name must answer; with all three, any may pass.
-    const first = await Promise.all(names.map((name) => ask(name, { conversation, upTo: id, optional: names.length > 1 })));
-    for (let round = 0; round < rounds && names.length > 1 && first.some(Boolean); round += 1) {
+    // One that was still replying reads everything since, and must answer.
+    const first = await Promise.all(names.map((name) => enqueue(`${conversation}:${name}`, (waited) => (
+      ask(name, waited ? { conversation } : { conversation, upTo: id, optional: names.length > 1 })
+    ))));
+    for (let round = 0; round < rounds && names.length > 1 && first.some(Boolean) && !over(); round += 1) {
       let posted = 0;
       for (const name of names) {
-        if (stopped.current.has(conversation)) break;
-        if (await ask(name, { conversation, discuss: true })) posted += 1;
+        if (over()) break;
+        if (await enqueue(`${conversation}:${name}`, () => !over() && ask(name, { conversation, discuss: true }))) posted += 1;
       }
-      if (stopped.current.has(conversation) || !posted) break;
+      if (!posted) break;
     }
-    put(conversation, 'discussing', false);
+    if (latest.get(conversation) === turn) put(conversation, 'discussing', false);
   }
 
   // Returns true when the councilor posted a message.
@@ -224,8 +235,16 @@ export default function App() {
     const { conversation } = options;
     if (conversation === shown.current) setBusy((b) => [...b, name]);
     try {
-      const { data } = await api.post(`/ai/${name}`, options);
-      return !data.passed;
+      for (;;) {
+        try {
+          const { data } = await api.post(`/ai/${name}`, options);
+          return !data.passed;
+        } catch (err) {
+          // Still replying to a request made before this page was loaded.
+          if (err.response?.status !== 409) throw err;
+          await pause(3000);
+        }
+      }
     } catch (err) {
       const text = errorText(err);
       put(conversation, 'error', (current) => (current ? `${current}\n${text}` : text));
@@ -384,7 +403,8 @@ export default function App() {
             {discussing && (
               <>
                 {' '}
-                <button type="button" onClick={() => { stopped.current.add(chat); }}>Stop discussion</button>
+                <button type="button" onClick={() => { stopped.current.add(chat);
+                  AI_MEMBERS.forEach((name) => cancel(`${chat}:${name}`)); }}>Stop discussion</button>
               </>
             )}
           </label>
@@ -425,7 +445,7 @@ export default function App() {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e);
             }}
           />
-          <button type="submit" disabled={(!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)}>Send</button>
+          <button type="submit" disabled={!draft.trim() && !hasFiles}>Send</button>
         </form>
       </footer>
       <Tooltip id="who" />
