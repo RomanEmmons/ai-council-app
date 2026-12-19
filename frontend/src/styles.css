@@ -9,7 +9,9 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
-.layout { display: flex; height: 100dvh; }
+/* Everything is drawn at the size the browser would show at 80% zoom. */
+body { zoom: 0.8; }
+.layout { display: flex; position: fixed; inset: 0; }
 nav { width: 200px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 nav button { border-radius: 6px; text-align: left; padding: 4px 8px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 nav .chat { border-color: transparent; background: none; }

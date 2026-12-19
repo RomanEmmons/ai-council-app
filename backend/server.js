@@ -9,7 +9,6 @@ const workspace = require('./workspace');
 
 const PORT = Number(process.env.PORT) || 3001;
 const MEMBERS = ['Roman', 'codex', 'gemix', 'claude'];
-const HISTORY_LIMIT = 40;
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 const ALLOWED_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000']);
 
@@ -185,9 +184,8 @@ async function createApp({ db, ask = askCouncilor }) {
       // upTo limits what the councilor sees, so parallel replies stay independent.
       const upTo = Number.isInteger(req.body?.upTo) ? req.body.upTo : Number.MAX_SAFE_INTEGER;
       const history = (
-        await db.all(`SELECT * FROM ${messageTable(conversation)} WHERE id <= ? ORDER BY id DESC LIMIT ?`,
-          [upTo, HISTORY_LIMIT])
-      ).reverse();
+        await db.all(`SELECT * FROM ${messageTable(conversation)} WHERE id <= ? ORDER BY id`, [upTo])
+      );
       if (!history.length) return res.status(422).json({ error: 'Type a message first' });
       const files = await db.all('SELECT * FROM attachments WHERE message_id BETWEEN ? AND ? ORDER BY id', [
         history[0].id, history[history.length - 1].id,
@@ -211,7 +209,7 @@ async function createApp({ db, ask = askCouncilor }) {
       // Reaction lines at the end of a reply are recorded and left out of the message.
       // File blocks are saved last, after reactions, which must not be read out of a file.
       const blocks = [];
-      const held = reply.replace(/^[ \t]*<<<WRITE[\s\S]*?^[ \t]*WRITE>{2,}[ \t]*$/gm, (block) => `\u0000${blocks.push(block) - 1}`);
+      const held = reply.replace(/^[ \t]*<<<[ \t]*WRITE[\s\S]*?^[ \t]*WRITE[ \t]*>{2,}[ \t]*$/gm, (block) => `\u0000${blocks.push(block) - 1}`);
       const split = splitReactions(held);
       const { votes } = split;
       const body = workspace.saveBlocks(conversation, split.body.replace(/\u0000(\d+)/g, (m, i) => blocks[i]));

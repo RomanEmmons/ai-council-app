@@ -69,7 +69,8 @@ keeps up to 100,000 characters per file, and sends at most 200,000 characters of
 ## Privacy
 
 - Chat history stays in `backend/council.db`, which git ignores.
-- Asking a councilor sends the last 40 messages to that provider, which may cost money.
+- Asking a councilor sends the whole conversation (very long ones drop the oldest councilor messages) and its
+  newest images to that provider, which may cost money.
 - The backend listens on 127.0.0.1 only and accepts requests only from the local chat page.
 - Councilors run with file, command and plugin tools switched off where the CLI allows it; only web
   search and page reading are on. Keep secrets out of the chat.

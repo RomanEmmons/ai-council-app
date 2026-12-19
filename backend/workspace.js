@@ -111,7 +111,7 @@ async function readWorkspace(conversation) {
 }
 
 // A file block in a reply:  <<<WRITE name  /  contents  /  WRITE>>>
-const BLOCK = /^[ \t]*<<<WRITE[ \t]+(.+?)[ \t]*\n([\s\S]*?)\n?^[ \t]*WRITE>{2,}[ \t]*$/gm;
+const BLOCK = /^[ \t]*<<<[ \t]*WRITE[ \t]+(.+?)[ \t]*\n([\s\S]*?)\n?^[ \t]*WRITE[ \t]*>{2,}[ \t]*$/gm;
 
 // Saves every block and leaves a one-line note with a link in its place.
 function saveBlocks(conversation, reply) {

@@ -14,6 +14,7 @@ test('file blocks are saved inside the chat folder only, and read back', async (
   const note = workspace.saveBlocks(1, 'Here:\n<<<WRITE site/index.html\n<h1>hi</h1>\nLIKE #1\nWRITE>>>\nDone');
   assert.match(note, /Saved \[site\/index\.html\]\(file:site%2Findex\.html\)/);
   assert.match(workspace.saveBlocks(3, '<<<WRITE a.md\nx\nWRITE>>'), /Saved/);
+  assert.match(workspace.saveBlocks(3, '<<< WRITE b.md\nx\nWRITE >>>'), /Saved/);
   for (const bad of ['../x.md', '/etc/x.md', '.env', 'run.sh', 'a/../../x.md']) {
     assert.match(workspace.saveBlocks(1, `<<<WRITE ${bad}\nx\nWRITE>>>`), /Could not save/);
   }
@@ -48,4 +49,16 @@ test('a reply saves a file, links it, and keeps busy and files to its own chat',
   assert.equal(await file.text(), '# Plan\n');
   assert.equal(file.headers.get('content-security-policy'), 'sandbox allow-scripts');
   assert.equal((await fetch(`${base}/files/${other}/..%2F..%2Fx`)).status, 404);
+});
+
+test('the whole chat is sent, and Roman\'s messages outlast the others when it is too long', () => {
+  const { buildPrompt } = require('./councilors');
+  const history = [{ id: 1, author: 'Roman', body: 'my pay is 1234' }];
+  for (let id = 2; id <= 200; id += 1) history.push({ id, author: 'codex', body: `note ${id}` });
+  assert.match(buildPrompt('claude', history), /my pay is 1234[\s\S]*note 2\n/);
+  const long = history.map((m) => (m.id === 1 ? m : { ...m, body: 'x'.repeat(10_000) }));
+  const prompt = buildPrompt('gemix', long);
+  assert.match(prompt, /my pay is 1234/);
+  assert.match(prompt, /older messages are left out/);
+  assert.ok(Buffer.byteLength(prompt) < 600_000);
 });
