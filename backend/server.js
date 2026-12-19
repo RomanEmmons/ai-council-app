@@ -97,6 +97,14 @@ async function createApp({ db, ask = askCouncilor }) {
     res.status(201).json({ id });
   }));
 
+  app.post('/api/conversations/:id', route(async (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.replace(/\s+/g, ' ').trim() : '';
+    if (!title || title.length > 60) return res.status(422).json({ error: 'A name must be 1 to 60 characters' });
+    const { changes } = await db.run('UPDATE conversations SET title = ? WHERE id = ?', [title, Number(req.params.id)]);
+    if (!changes) return res.status(404).json({ error: 'No such conversation' });
+    return res.json({ ok: true });
+  }));
+
   app.get('/api/messages', route(async (req, res) => {
     const conversation = await conversationId(req.query.conversation);
     if (!conversation) return res.status(404).json({ error: 'No such conversation' });

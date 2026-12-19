@@ -32,6 +32,8 @@ export default function App() {
   const [conversations, setConversations] = useState([]);
   const [chat, setChat] = useState(() => Number(localStorage.getItem('chat')) || null);
   const shown = useRef(chat);
+  const [renaming, setRenaming] = useState(null); // { id, title } while a name is being typed
+  const cancelled = useRef(false);
   const [theme, setTheme] = useState(() => (localStorage.getItem('theme') === 'light' ? 'light' : 'dark'));
 
   useEffect(() => {
@@ -71,6 +73,21 @@ export default function App() {
     setChat(id);
     setMessages([]);
     setError('');
+    refresh();
+  }
+
+  // Saves the typed name. An empty or unchanged one leaves the old name.
+  async function rename() {
+    const edit = renaming;
+    setRenaming(null);
+    if (!edit || cancelled.current) return;
+    const title = edit.title.trim();
+    if (!title || title === conversations.find((c) => c.id === edit.id)?.title) return;
+    try {
+      await api.post(`/conversations/${edit.id}`, { title });
+    } catch (err) {
+      setError(errorText(err));
+    }
     refresh();
   }
 
@@ -180,11 +197,37 @@ export default function App() {
     <div className="layout">
     <nav aria-label="Conversations">
       <button type="button" className="new" onClick={newChat}>+ New chat</button>
-      {conversations.map((c) => (
-        <button type="button" key={c.id} className="chat" aria-current={c.id === chat} title={c.title} onClick={() => open(c.id)}>
+      {conversations.map((c) => (renaming?.id === c.id ? (
+        <input
+          key={c.id}
+          autoFocus
+          aria-label="Conversation name"
+          maxLength={60}
+          value={renaming.title}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => setRenaming({ id: c.id, title: e.target.value })}
+          onBlur={rename}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') cancelled.current = true;
+            if (e.key === 'Enter' || e.key === 'Escape') e.target.blur();
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          key={c.id}
+          className="chat"
+          aria-current={c.id === chat}
+          title={c.id === chat ? 'Click to rename' : c.title}
+          onClick={() => {
+            if (c.id !== chat) return open(c.id);
+            cancelled.current = false;
+            setRenaming({ id: c.id, title: c.title });
+          }}
+        >
           {c.title}
         </button>
-      ))}
+      )))}
     </nav>
     <div className="app">
       <header>

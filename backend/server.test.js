@@ -157,6 +157,11 @@ test('conversations keep their messages apart', async (t) => {
   const { conversations } = (await call(port, 'GET', '/api/conversations')).body;
   assert.deepEqual(conversations.map((c) => c.title), ['about dinner', 'about stocks']);
   assert.equal((await post('/api/messages', { author: 'Roman', body: 'x', conversation: 999 })).status, 404);
+
+  assert.equal((await post(`/api/conversations/${id}`, { title: '  Dinner   plans ' })).status, 200);
+  assert.equal((await post(`/api/conversations/${id}`, { title: '   ' })).status, 422);
+  assert.equal((await post('/api/conversations/999', { title: 'x' })).status, 404);
+  assert.equal((await call(port, 'GET', '/api/conversations')).body.conversations[0].title, 'Dinner plans');
 });
 
 test('an old single-table database is moved without losing anything', async (t) => {
