@@ -11,11 +11,23 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
   reader.onerror = () => reject(reader.error);
   reader.readAsDataURL(file);
 });
-// Turns "#12" into a link when message 12 is in this chat.
-function linked(body, ids) {
-  return body.split(/(#\d+)/).map((part, i) => {
+// Turns web addresses, saved-file links and "#12" (a message in this chat) into links.
+const LINKS = /(\[[^\]\n]+\]\((?:file:|https?:\/\/)[^)\s]+\)|https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?*`]|#\d+)/;
+function linked(body, ids, chat) {
+  const outside = (key, href, text) => <a key={key} className="ref" href={href} target="_blank" rel="noreferrer">{text}</a>;
+  return body.split(LINKS).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const named = /^\[(.+)\]\((.+)\)$/.exec(part);
+    if (named) {
+      const [, text, target] = named;
+      if (!target.startsWith('file:')) return outside(i, target, `${text} (${new URL(target).host})`);
+      let name = target.slice(5);
+      try { name = decodeURIComponent(name); } catch { /* not encoded */ }
+      return outside(i, fileUrl(chat, name), text);
+    }
+    if (part.startsWith('http')) return outside(i, part, part);
     const id = Number(part.slice(1));
-    if (i % 2 === 0 || !ids.has(id)) return part;
+    if (!ids.has(id)) return part;
     return (
       <a key={i} className="ref" href={`#message-${id}`} onClick={(e) => { e.preventDefault(); jumpTo(id); }}>
         {part}
@@ -23,6 +35,8 @@ function linked(body, ids) {
     );
   });
 }
+
+const fileUrl = (chat, name) => `${api.defaults.baseURL}/files/${chat}/${encodeURIComponent(name)}`;
 
 function jumpTo(id) {
   const target = document.getElementById(`message-${id}`);
@@ -39,17 +53,11 @@ const errorText = (err) => err.response?.data?.error || 'Cannot reach the backen
 export default function App() {
   const [member, setMember] = useState('Roman');
   const [messages, setMessages] = useState([]);
-  const [draft, setDraft] = useState('');
   const [to, setTo] = useState('all');
   const [rounds, setRounds] = useState(1);
-  const [discussing, setDiscussing] = useState(false);
-  const stopped = useRef(false);
-  const [uploads, setUploads] = useState([]);
-  const [paths, setPaths] = useState('');
+  const stopped = useRef(new Set()); // chats whose discussion was stopped
   const picker = useRef(null);
-  const hasFiles = member === 'Roman' && (uploads.length > 0 || paths.trim() !== '');
   const [busy, setBusy] = useState([]);
-  const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const bottom = useRef(null);
   const following = useRef(true); // false while you are scrolled up reading
@@ -58,6 +66,21 @@ export default function App() {
   const shown = useRef(chat);
   const [renaming, setRenaming] = useState(null); // { id, title } while a name is being typed
   const cancelled = useRef(false);
+  const [perChat, setPerChat] = useState({});
+  const [folder, setFolder] = useState({ path: '', files: [] });
+  const { draft = '', uploads = [], paths = '', error = '', discussing = false } = perChat[chat] || {};
+  const hasFiles = member === 'Roman' && (uploads.length > 0 || paths.trim() !== '');
+
+  // Changes one chat's own state. A function gets the current value.
+  const put = (id, key, value) => setPerChat((all) => {
+    const mine = all[id] || {};
+    const empty = key === 'uploads' ? [] : '';
+    return { ...all, [id]: { ...mine, [key]: typeof value === 'function' ? value(mine[key] ?? empty) : value } };
+  });
+  const setDraft = (value) => put(chat, 'draft', value);
+  const setUploads = (value) => put(chat, 'uploads', value);
+  const setPaths = (value) => put(chat, 'paths', value);
+  const setError = (value) => put(shown.current, 'error', value);
   const [theme, setTheme] = useState(() => (localStorage.getItem('theme') === 'light' ? 'light' : 'dark'));
 
   useEffect(() => {
@@ -79,6 +102,7 @@ export default function App() {
       if (asked !== shown.current) return;
       setMessages(data.messages);
       setBusy(data.busy);
+      setFolder({ path: data.folder || '', files: data.files || [] });
       setOffline(false);
     } catch {
       setOffline(true);
@@ -97,7 +121,9 @@ export default function App() {
     following.current = true;
     setChat(id);
     setMessages([]);
-    setError('');
+    setBusy([]);
+    setFolder({ path: '', files: [] });
+    if (picker.current) picker.current.value = '';
     refresh();
   }
 
@@ -147,8 +173,8 @@ export default function App() {
     following.current = true;
     const body = draft;
     const conversation = shown.current;
-    setDraft('');
-    setError('');
+    put(conversation, 'draft', '');
+    put(conversation, 'error', '');
     let id;
     try {
       // axios sends a JSON content type, which the backend requires.
@@ -158,13 +184,13 @@ export default function App() {
       ];
       ({ data: { id } } = await api.post('/messages', { author: member, body, files, conversation }));
       if (member === 'Roman') {
-        setUploads([]);
-        setPaths('');
+        put(conversation, 'uploads', []);
+        put(conversation, 'paths', '');
         if (picker.current) picker.current.value = '';
       }
     } catch (err) {
-      setDraft(body);
-      setError(errorText(err));
+      put(conversation, 'draft', body);
+      put(conversation, 'error', errorText(err));
       return;
     }
     refresh();
@@ -178,30 +204,31 @@ export default function App() {
   // is reached, or Stop is pressed.
   // The replies stay in the chat the message was sent in, even if you switch.
   async function discuss(names, id, conversation) {
-    stopped.current = false;
-    setDiscussing(true);
+    stopped.current.delete(conversation);
+    put(conversation, 'discussing', true);
     // A councilor you picked by name must answer; with all three, any may pass.
     const first = await Promise.all(names.map((name) => ask(name, { conversation, upTo: id, optional: names.length > 1 })));
     for (let round = 0; round < rounds && names.length > 1 && first.some(Boolean); round += 1) {
       let posted = 0;
       for (const name of names) {
-        if (stopped.current) break;
+        if (stopped.current.has(conversation)) break;
         if (await ask(name, { conversation, discuss: true })) posted += 1;
       }
-      if (stopped.current || !posted) break;
+      if (stopped.current.has(conversation) || !posted) break;
     }
-    setDiscussing(false);
+    put(conversation, 'discussing', false);
   }
 
   // Returns true when the councilor posted a message.
   async function ask(name, options = {}) {
-    setBusy((b) => [...b, name]);
+    const { conversation } = options;
+    if (conversation === shown.current) setBusy((b) => [...b, name]);
     try {
       const { data } = await api.post(`/ai/${name}`, options);
       return !data.passed;
     } catch (err) {
       const text = errorText(err);
-      setError((current) => (current ? `${current}\n${text}` : text));
+      put(conversation, 'error', (current) => (current ? `${current}\n${text}` : text));
       return false;
     } finally {
       await refresh();
@@ -288,7 +315,7 @@ export default function App() {
               <span>{new Date(m.created_at).toLocaleString()}</span>
               <span>{m.source === 'cli' ? 'from CLI' : 'typed'}</span>
             </div>
-            <p>{linked(m.body, ids)}</p>
+            <p>{linked(m.body, ids, chat)}</p>
             {m.files.map((f, i) => (f.mime ? (
               <a key={i} href={`${api.defaults.baseURL}/attachments/${f.id}/image`} target="_blank" rel="noreferrer">
                 <img className="shot" src={`${api.defaults.baseURL}/attachments/${f.id}/image`} alt={f.name} />
@@ -322,6 +349,15 @@ export default function App() {
         onDrop={(e) => { e.preventDefault(); addFiles(e, [...e.dataTransfer.files]); }}
       >
         {offline && <p className="error">Cannot reach the backend. Is it running?</p>}
+        {folder.path && (
+          <details className="folder">
+            <summary>Chat files ({folder.files.length})</summary>
+            <div>Folder: {folder.path}</div>
+            {folder.files.map((name) => (
+              <div key={name}><a className="ref" href={fileUrl(chat, name)} target="_blank" rel="noreferrer">{name}</a></div>
+            ))}
+          </details>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="ask">
           {AI_MEMBERS.map((name) => (
@@ -348,7 +384,7 @@ export default function App() {
             {discussing && (
               <>
                 {' '}
-                <button type="button" onClick={() => { stopped.current = true; }}>Stop discussion</button>
+                <button type="button" onClick={() => { stopped.current.add(chat); }}>Stop discussion</button>
               </>
             )}
           </label>

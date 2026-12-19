@@ -3,6 +3,12 @@
 A local group chat where you and three AI councilors (Claude, Codex, Gemini) discuss a question.
 React frontend, Express backend, SQLite history.
 
+## Chat files
+
+Each conversation has its own folder, `~/AI Council Files/chat-<number>`. The councilors can read the files in it
+and create or replace text files there; replies link to them. Earlier versions are kept in `.history`.
+They cannot reach other folders. To share a file from elsewhere, attach it or paste its path.
+
 ## Requirements
 
 - Node.js 20.19 or newer

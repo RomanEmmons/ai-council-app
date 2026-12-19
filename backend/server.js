@@ -1,8 +1,11 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const { openDb, messageTable, messageTableSchema } = require('./dbSetup');
 const { readAttachments, AttachmentError } = require('./attachments');
 const { askCouncilor, AI_MEMBERS } = require('./councilors');
+const workspace = require('./workspace');
 
 const PORT = Number(process.env.PORT) || 3001;
 const MEMBERS = ['Roman', 'codex', 'gemix', 'claude'];
@@ -105,10 +108,31 @@ async function createApp({ db, ask = askCouncilor }) {
     return res.json({ ok: true });
   }));
 
+  // A file from a chat's folder. The sandbox stops a saved page from acting as
+  // this server, so it cannot read chats or call the models.
+  app.get('/api/files/:conversation/:name', route(async (req, res) => {
+    const file = workspace.findFile(req.params.conversation, req.params.name);
+    if (!file) return res.status(404).json({ error: 'No such file' });
+    const types = { '.html': 'text/html', '.svg': 'image/svg+xml', '.pdf': 'application/pdf',
+      '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+    res.set({
+      'Content-Type': types[path.extname(file).toLowerCase()] || 'text/plain; charset=utf-8',
+      'Content-Security-Policy': 'sandbox allow-scripts',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    return res.send(fs.readFileSync(file));
+  }));
+
   app.get('/api/messages', route(async (req, res) => {
     const conversation = await conversationId(req.query.conversation);
     if (!conversation) return res.status(404).json({ error: 'No such conversation' });
-    return res.json({ messages: await listMessages(conversation), busy: [...busy] });
+    return res.json({
+      messages: await listMessages(conversation),
+      // Only this chat's councilors, so another chat's replies do not show here.
+      busy: AI_MEMBERS.filter((m) => busy.has(`${conversation}:${m}`)),
+      folder: workspace.folderFor(conversation),
+      files: workspace.listFiles(conversation).map((f) => f.name),
+    });
   }));
 
   app.get('/api/attachments/:id/image', route(async (req, res) => {
@@ -151,14 +175,15 @@ async function createApp({ db, ask = askCouncilor }) {
   app.post('/api/ai/:member', route(async (req, res) => {
     const { member } = req.params;
     if (!AI_MEMBERS.includes(member)) return res.status(404).json({ error: 'Unknown councilor' });
-    if (busy.has(member)) return res.status(409).json({ error: `${member} is already replying` });
-    busy.add(member);
+    // Bound to one conversation, so a councilor never reads another chat.
+    const conversation = await conversationId(req.body?.conversation);
+    if (!conversation) return res.status(404).json({ error: 'No such conversation' });
+    const key = `${conversation}:${member}`;
+    if (busy.has(key)) return res.status(409).json({ error: `${member} is already replying` });
+    busy.add(key);
     try {
       // upTo limits what the councilor sees, so parallel replies stay independent.
       const upTo = Number.isInteger(req.body?.upTo) ? req.body.upTo : Number.MAX_SAFE_INTEGER;
-      // Bound to one conversation, so a councilor never reads another chat.
-      const conversation = await conversationId(req.body?.conversation);
-      if (!conversation) return res.status(404).json({ error: 'No such conversation' });
       const history = (
         await db.all(`SELECT * FROM ${messageTable(conversation)} WHERE id <= ? ORDER BY id DESC LIMIT ?`,
           [upTo, HISTORY_LIMIT])
@@ -179,12 +204,17 @@ async function createApp({ db, ask = askCouncilor }) {
       const discuss = req.body?.discuss === true;
       const optional = req.body?.optional === true;
       try {
-        reply = await ask(member, history, { discuss, optional });
+        reply = await ask(member, history, { discuss, optional, workspace: await workspace.readWorkspace(conversation) });
       } catch (err) {
         return res.status(502).json({ error: err.message });
       }
       // Reaction lines at the end of a reply are recorded and left out of the message.
-      const { body, votes } = splitReactions(reply);
+      // File blocks are saved last, after reactions, which must not be read out of a file.
+      const blocks = [];
+      const held = reply.replace(/^[ \t]*<<<WRITE[\s\S]*?^[ \t]*WRITE>>>[ \t]*$/gm, (block) => `\u0000${blocks.push(block) - 1}`);
+      const split = splitReactions(held);
+      const { votes } = split;
+      const body = workspace.saveBlocks(conversation, split.body.replace(/\u0000(\d+)/g, (m, i) => blocks[i]));
       for (const [id, value] of votes) {
         if (history.some((m) => m.id === id && m.author !== member)) await setReaction(id, member, value);
       }
@@ -193,7 +223,7 @@ async function createApp({ db, ask = askCouncilor }) {
       const id = await addMessage(conversation, member, body, 'cli');
       return res.status(201).json({ id });
     } finally {
-      busy.delete(member);
+      busy.delete(key);
     }
   }));
 
