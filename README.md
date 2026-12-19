@@ -1,76 +1,134 @@
 # AI Council
 
-A local group chat where you and three AI councilors (Claude, Codex, Gemini) discuss a question.
-React frontend, Express backend, SQLite history.
+**A group chat where you put a question to Claude, Codex and Gemini at once, and they answer, challenge
+and build on each other.**
 
-## Chat files
+It runs on your own machine, drives each model through its command-line tool, and keeps the history in a
+local SQLite database.
 
-Each conversation has its own folder, `~/AI Council Files/chat-<number>`. The councilors can read the files in it
-and create or replace text files there; replies link to them. Earlier versions are kept in `.history`.
-They cannot reach other folders. To share a file from elsewhere, attach it.
+`React 19` · `Vite` · `Node.js` · `Express` · `SQLite`
 
-## Requirements
+## Why a council
+
+A single model gives one answer, usually a confident one. Checking it means copying it into a second tool,
+explaining the context again, and carrying the objections back by hand. The council does that in one place.
+
+- **Independent first answers.** Each model replies before seeing the others, so the first round is not
+  three echoes of whoever answered first.
+- **Then a real discussion.** They take turns reading the chat, correcting and conceding points by name.
+  A model with nothing to add passes.
+- **Disagreement is the signal.** Agreement raises confidence, though it does not prove anything. Where
+  they split is where to check the facts yourself.
+- **Shared context.** Explain the problem and attach the files once, and all three work from them.
+- **You stay in charge.** Ask everyone or only one, pick each one's model, and set how long they debate.
+
+## Use cases
+
+| Use case | What the council adds |
+| --- | --- |
+| Design and architecture decisions | Competing proposals, with the trade-offs argued out |
+| Code and plan review | A second and third reader who look for what the first one missed |
+| Research | Each can search the web and cite sources, and the others can question them |
+| Reading documents and data | Attach a PDF, CSV or screenshot and compare how each reads it |
+| Writing and drafting | Several drafts, then critique, saved as files in the chat's folder |
+| Planning big decisions | Career, budget or project plans stress-tested from more than one angle |
+
+It is a thinking aid. The models can all be wrong together, so it does not replace professional advice.
+
+## Features
+
+- Parallel first replies, then turn-taking discussion rounds
+- Multiple conversations, each with its own history and files
+- Sending while the models are still replying; they catch up on everything you sent
+- An **Ask** button for each model, with a model picker beside it
+- Likes and dislikes from you and from the models, plus `#12` links between messages
+- PDF, CSV, text and image attachments
+- Web search and page reading
+- A folder per chat where the models read, create and update files
+- Long-chat memory: automatic summaries and keyword retrieval of older messages
+- Light and dark mode
+
+## How it works
+
+```mermaid
+flowchart LR
+  UI[React chat page] <-->|HTTP on localhost| API[Express server]
+  API <--> DB[(SQLite)]
+  API <--> Files[Chat folder]
+  API --> Claude[claude CLI]
+  API --> Codex[codex CLI]
+  API --> Gemini[gemini CLI]
+```
+
+For each reply the server builds one prompt from the conversation, attachments and chat folder, runs that
+model's command-line tool, and saves the answer. The page decides who speaks next.
+
+### Engineering highlights
+
+- **One interface over three different tools.** Each model is a small adapter in
+  [`backend/councilors.js`](backend/councilors.js) that handles its own flags, images and output format.
+- **File writing without file access.** Models never touch the disk. They put a marked block in their reply,
+  and the server checks the name and type, keeps the write inside that chat's folder, blocks symlink
+  escapes and saves the earlier version ([`backend/workspace.js`](backend/workspace.js)).
+- **Bounded context.** Older messages are summarized once by a small model and cached. Each prompt carries
+  the summaries, the older passages that match the current topic, and the recent messages
+  ([`backend/memory.js`](backend/memory.js)).
+- **Locked-down local server.** It listens on 127.0.0.1, accepts only the chat page's origin and JSON
+  posts, starts tools without a shell, and passes each tool only its own provider's API key.
+- **Tested.** `node:test` covers access checks, reactions, attachments, database migration, file safety and
+  memory, using stand-in models so tests cost nothing.
+
+## Getting started
+
+You need:
 
 - Node.js 20.19 or newer
-- `claude` (Claude Code), signed in
-- `codex` (Codex CLI), signed in
-- `gemini`, a command that accepts `--web`, `--image <file>` and a prompt as its last argument,
-  with `GEMINI_API_KEY` set (adjust `backend/councilors.js` if your Gemini CLI differs)
+- [Claude Code](https://claude.com/claude-code) (`claude`), signed in
+- [Codex CLI](https://github.com/openai/codex) (`codex`), signed in
+- A `gemini` command with `GEMINI_API_KEY` set. It must accept `--web`, `--model <name>`,
+  `--image <file>` and a prompt as its last argument. If yours differs, adjust `backend/councilors.js`.
 
-## Run
+Start the backend:
 
 ```sh
 cd backend && npm install && npm start
 ```
 
+Start the frontend in a second terminal:
+
 ```sh
 cd frontend && npm install && npm start
 ```
 
-Open http://localhost:3000. Tests: `cd backend && npm test`.
+Open http://localhost:3000. Run the tests with `cd backend && npm test`.
 
-## Sending
+On macOS, `AI Council.command` starts both with a double-click. It expects the project at `~/ai-council-app`.
 
-A message you send as Roman goes to all three councilors unless you pick one under **Send to**.
-The first replies are independent, and a councilor with nothing useful to add may pass. The councilors then take turns reading and answering each
-other, for up to the number of **Discussion rounds** (default 1). The discussion ends early when
-all of them pass. An **Ask** button gets only that councilor, sends it any typed message, and ends the discussion rounds; a reply
-already running still arrives.
-Keep the page open while they talk. Each turn is a model call and may cost money.
+## Using it
 
-## Web access
+- A message goes to all three unless you pick one under **Send to**.
+- **Rounds** sets how many times they respond to each other (default 1). The discussion ends early when
+  they all pass.
+- An **Ask** button gets only that model, sends it anything you have typed and ends the remaining rounds.
+- The menu beside each **Ask** button picks that model's version. **default** leaves it to the tool.
+- Keep the page open while they talk, because the page runs the turns.
 
-All three councilors can search the web and open public URLs. There is nothing extra to set up:
-no new keys or variables, and the permissions are passed on each run.
+## Files and memory
 
-| Councilor | How it is switched on | Limits |
-| --- | --- | --- |
-| claude | `--tools` and `--allowedTools` `WebSearch,WebFetch` | Refuses localhost. WebFetch gives the model a summary of long pages, not the full text. A redirect to another host takes a second fetch. |
-| codex | `-c web_search="live"` | Searches and opens pages on OpenAI's side. `browser_use` stays off, so it cannot click or sign in. |
-| gemix | `gemini --web` (URL context and Google Search) | Up to 20 URLs per request, public pages only. Search needs quota on your key (see below). |
+- **Attachments:** `.pdf`, `.csv`, `.tsv`, `.txt`, `.md` and images, up to 5 files of 15 MB each per
+  message. PDF text is extracted (no OCR for scanned pages) and capped at 100,000 characters per file.
+- **Chat folder:** `~/AI Council Files/chat-<number>`. The models can read it and write text files there, and
+  their replies link to them. Earlier versions are kept in `.history`.
+- **Long chats:** older messages are summarized in blocks of 40 by Claude Haiku, in the background.
+  The newest 40 messages and your short messages are sent whole. Summaries can lose detail.
 
-None of them can read pages behind a login, or click around a site.
+## Privacy, cost and limits
 
-**Gemini search quota.** Google Search has its own quota and billing. If your key has none, `gemini`
-retries with URL reading only and tells the model that search is off. Turning on billing for the key
-in Google AI Studio should enable it; Google charges for searches beyond a free allowance.
-
-**Risk.** A web page can contain text written to steer a model. The councilors are told to treat
-pages as data and not to put chat or file contents into URLs or searches, but that is an instruction,
-not a guarantee. Do not attach secrets to a chat where anyone shares links you do not trust.
-
-## Files
-
-Attach `.pdf`, `.csv`, `.tsv`, `.txt` or `.md` files.
-Up to 5 files of 15 MB each per message. The backend extracts the text (no OCR for scanned PDFs),
-keeps up to 100,000 characters per file, and sends at most 200,000 characters of file text per call.
-**The text goes to every councilor you send to**, so do not attach anything they should not see.
-
-## Privacy
-
-- Chat history stays in `backend/council.db`, which git ignores.
-- Asking a councilor sends the whole conversation (very long ones drop the oldest councilor messages) and its
-  newest images to that provider, which may cost money.
-- The backend listens on 127.0.0.1 only and accepts requests only from the local chat page.
-- Councilors run with file, command and plugin tools switched off where the CLI allows it; only web
-  search and page reading are on. Keep secrets out of the chat.
+- History stays in a local database that git ignores. Chat folders are outside the repository.
+- **Your messages and files are sent to the model providers** you ask. Summaries are made by Anthropic's
+  model. Do not put secrets in a chat.
+- Every reply and summary is a model call and may use paid quota.
+- Web pages and files can contain text written to steer a model. The models are told to treat them as data,
+  and their file and command tools are off where the CLI allows it, but that is not a guarantee.
+- The models cannot read pages behind a login or click around a site. Gemini search needs search quota on
+  your key; without it, it can still open URLs.

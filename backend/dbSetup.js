@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS message_ids (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS summaries (
+  conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  from_id         INTEGER NOT NULL,
+  to_id           INTEGER NOT NULL,
+  text            TEXT NOT NULL,
+  PRIMARY KEY (conversation_id, from_id)
+);
 CREATE TABLE IF NOT EXISTS reactions ${REACTIONS};
 CREATE TABLE IF NOT EXISTS attachments ${ATTACHMENTS};
 `;

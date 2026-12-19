@@ -9,8 +9,8 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
-/* Everything is drawn at the size the browser would show at 80% zoom. */
-body { zoom: 0.8; }
+/* Everything is drawn at the size the browser would show at 90% zoom. */
+body { zoom: 0.9; }
 .layout { display: flex; position: fixed; inset: 0; }
 nav { width: 200px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
 nav button { border-radius: 6px; text-align: left; padding: 4px 8px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -48,7 +48,9 @@ footer { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid
 .toolbar, .options, .attached { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .toolbar { justify-content: space-between; }
 .options { color: var(--muted); }
-.ask button { padding: 4px 12px; }
+.picker { display: inline-flex; }
+.picker button { padding: 4px 12px; border-radius: 999px 0 0 999px; }
+.picker select { border-radius: 0 999px 999px 0; border-left: 0; font-size: 11px; color: var(--muted); width: 112px; cursor: pointer; }
 form { display: flex; gap: 8px; align-items: flex-end; }
 textarea { flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; resize: vertical; }
 select { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; }

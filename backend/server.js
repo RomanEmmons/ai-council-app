@@ -4,8 +4,9 @@ const express = require('express');
 const cors = require('cors');
 const { openDb, messageTable, messageTableSchema } = require('./dbSetup');
 const { readAttachments, AttachmentError } = require('./attachments');
-const { askCouncilor, AI_MEMBERS } = require('./councilors');
+const { askCouncilor, askSummary, AI_MEMBERS, MODELS } = require('./councilors');
 const workspace = require('./workspace');
+const { compact, summarizeOld } = require('./memory');
 
 const PORT = Number(process.env.PORT) || 3001;
 const MEMBERS = ['Roman', 'codex', 'gemix', 'claude'];
@@ -25,7 +26,8 @@ function splitReactions(reply) {
   return { body: lines.join('\n').trim(), votes };
 }
 
-async function createApp({ db, ask = askCouncilor }) {
+// summarize is left out by default, so nothing is summarized unless it is given.
+async function createApp({ db, ask = askCouncilor, summarize }) {
   const app = express();
   const busy = new Set();
 
@@ -46,6 +48,12 @@ async function createApp({ db, ask = askCouncilor }) {
   const small = express.json({ limit: '100kb' });
   const large = express.json({ limit: '45mb' });
   app.use((req, res, next) => (req.path === '/api/messages' ? large : small)(req, res, next));
+
+  // Runs in the background; replies never wait for it.
+  const tidy = (conversation) => summarize && summarizeOld(db, messageTable(conversation), conversation, summarize);
+  db.all('SELECT id FROM conversations').then(async (rows) => {
+    for (const { id } of rows) await tidy(id);
+  }).catch((err) => console.error(err.message));
 
   const route = (handler) => (req, res, next) => handler(req, res).catch(next);
 
@@ -88,6 +96,8 @@ async function createApp({ db, ask = askCouncilor }) {
       dislikes: reactions.filter((r) => r.message_id === m.id && r.value === -1).map((r) => r.member),
     }));
   }
+
+  app.get('/api/models', (req, res) => res.json({ models: MODELS }));
 
   app.get('/api/conversations', route(async (req, res) => {
     res.json({ conversations: await db.all('SELECT * FROM conversations ORDER BY id DESC') });
@@ -174,6 +184,9 @@ async function createApp({ db, ask = askCouncilor }) {
   app.post('/api/ai/:member', route(async (req, res) => {
     const { member } = req.params;
     if (!AI_MEMBERS.includes(member)) return res.status(404).json({ error: 'Unknown councilor' });
+    // Only listed names reach the command line.
+    const model = req.body?.model || undefined;
+    if (model && !MODELS[member].includes(model)) return res.status(422).json({ error: `Unknown model for ${member}` });
     // Bound to one conversation, so a councilor never reads another chat.
     const conversation = await conversationId(req.body?.conversation);
     if (!conversation) return res.status(404).json({ error: 'No such conversation' });
@@ -202,7 +215,11 @@ async function createApp({ db, ask = askCouncilor }) {
       const discuss = req.body?.discuss === true;
       const optional = req.body?.optional === true;
       try {
-        reply = await ask(member, history, { discuss, optional, workspace: await workspace.readWorkspace(conversation) });
+        const summaries = await db.all('SELECT * FROM summaries WHERE conversation_id = ? ORDER BY from_id', [conversation]);
+        const sent = compact(history, summaries);
+        reply = await ask(member, sent.history, {
+          discuss, optional, model, summary: sent.summary, workspace: await workspace.readWorkspace(conversation),
+        });
       } catch (err) {
         return res.status(502).json({ error: err.message });
       }
@@ -219,6 +236,7 @@ async function createApp({ db, ask = askCouncilor }) {
       // A councilor with nothing to add says PASS, which is not posted.
       if (!body || ((discuss || optional) && /^\W*pass\W*$/i.test(body))) return res.json({ passed: true });
       const id = await addMessage(conversation, member, body, 'cli');
+      tidy(conversation);
       return res.status(201).json({ id });
     } finally {
       busy.delete(key);
@@ -250,7 +268,7 @@ module.exports = { createApp };
 
 if (require.main === module) {
   openDb()
-    .then((db) => createApp({ db }))
+    .then((db) => createApp({ db, summarize: askSummary }))
     .then((app) => app.listen(PORT, '127.0.0.1', (err) => {
       if (err) throw err;
       console.log(`Council backend on http://127.0.0.1:${PORT}`);

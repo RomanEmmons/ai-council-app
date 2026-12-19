@@ -88,7 +88,17 @@ export default function App() {
   const setDraft = (value) => put(chat, 'draft', value);
   const setUploads = (value) => put(chat, 'uploads', value);
   const setError = (value) => put(shown.current, 'error', value);
+  const [models, setModels] = useState({}); // choices per councilor
+  const [chosen, setChosen] = useState(() => JSON.parse(localStorage.getItem('models') || '{}'));
   const [theme, setTheme] = useState(() => (localStorage.getItem('theme') === 'light' ? 'light' : 'dark'));
+
+  useEffect(() => {
+    api.get('/models').then(({ data }) => setModels(data.models)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem('models', JSON.stringify(chosen));
+  }, [chosen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -241,7 +251,7 @@ export default function App() {
     try {
       for (;;) {
         try {
-          const { data } = await api.post(`/ai/${name}`, options);
+          const { data } = await api.post(`/ai/${name}`, { ...options, model: models[name]?.includes(chosen[name]) ? chosen[name] : undefined });
           return !data.passed;
         } catch (err) {
           // Still replying to a request made before this page was loaded.
@@ -367,9 +377,20 @@ export default function App() {
         <div className="toolbar">
           <div className="ask">
             {AI_MEMBERS.map((name) => (
-              <button type="button" key={name} className={`chip ${name}`} disabled={!draft.trim() && !hasFiles && (busy.includes(name) || !messages.length)} onClick={(e) => askOnly(e, name)}>
-                {busy.includes(name) ? `${name} is thinking…` : `Ask ${name}`}
-              </button>
+              <span key={name} className={`picker ${name}`}>
+                <button type="button" className="chip" disabled={!draft.trim() && !hasFiles && (busy.includes(name) || !messages.length)} onClick={(e) => askOnly(e, name)}>
+                  {busy.includes(name) ? `${name} is thinking…` : `Ask ${name}`}
+                </button>
+                <select
+                  aria-label={`Model for ${name}`}
+                  title={`Model for ${name}`}
+                  value={models[name]?.includes(chosen[name]) ? chosen[name] : ''}
+                  onChange={(e) => setChosen((c) => ({ ...c, [name]: e.target.value }))}
+                >
+                  <option value="">default</option>
+                  {(models[name] || []).map((model) => <option key={model} value={model}>{model.replace(/^(gemini|gpt)-/, '')}</option>)}
+                </select>
+              </span>
             ))}
           </div>
           <div className="options">
