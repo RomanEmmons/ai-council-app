@@ -7,7 +7,7 @@ React frontend, Express backend, SQLite history.
 
 Each conversation has its own folder, `~/AI Council Files/chat-<number>`. The councilors can read the files in it
 and create or replace text files there; replies link to them. Earlier versions are kept in `.history`.
-They cannot reach other folders. To share a file from elsewhere, attach it or paste its path.
+They cannot reach other folders. To share a file from elsewhere, attach it.
 
 ## Requirements
 
@@ -34,7 +34,8 @@ Open http://localhost:3000. Tests: `cd backend && npm test`.
 A message you send as Roman goes to all three councilors unless you pick one under **Send to**.
 The first replies are independent, and a councilor with nothing useful to add may pass. The councilors then take turns reading and answering each
 other, for up to the number of **Discussion rounds** (default 1). The discussion ends early when
-all of them pass. **Stop discussion** prevents further turns; a reply already running still arrives.
+all of them pass. An **Ask** button gets only that councilor, sends it any typed message, and ends the discussion rounds; a reply
+already running still arrives.
 Keep the page open while they talk. Each turn is a model call and may cost money.
 
 ## Web access
@@ -60,7 +61,7 @@ not a guarantee. Do not attach secrets to a chat where anyone shares links you d
 
 ## Files
 
-As Roman, attach `.pdf`, `.csv`, `.tsv`, `.txt` or `.md` files, or paste their full paths.
+Attach `.pdf`, `.csv`, `.tsv`, `.txt` or `.md` files.
 Up to 5 files of 15 MB each per message. The backend extracts the text (no OCR for scanned PDFs),
 keeps up to 100,000 characters per file, and sends at most 200,000 characters of file text per call.
 **The text goes to every councilor you send to**, so do not attach anything they should not see.
