@@ -13,6 +13,7 @@ const { createApp } = require('./server');
 test('file blocks are saved inside the chat folder only, and read back', async () => {
   const note = workspace.saveBlocks(1, 'Here:\n<<<WRITE site/index.html\n<h1>hi</h1>\nLIKE #1\nWRITE>>>\nDone');
   assert.match(note, /Saved \[site\/index\.html\]\(file:site%2Findex\.html\)/);
+  assert.match(workspace.saveBlocks(3, '<<<WRITE a.md\nx\nWRITE>>'), /Saved/);
   for (const bad of ['../x.md', '/etc/x.md', '.env', 'run.sh', 'a/../../x.md']) {
     assert.match(workspace.saveBlocks(1, `<<<WRITE ${bad}\nx\nWRITE>>>`), /Could not save/);
   }

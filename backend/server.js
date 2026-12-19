@@ -211,7 +211,7 @@ async function createApp({ db, ask = askCouncilor }) {
       // Reaction lines at the end of a reply are recorded and left out of the message.
       // File blocks are saved last, after reactions, which must not be read out of a file.
       const blocks = [];
-      const held = reply.replace(/^[ \t]*<<<WRITE[\s\S]*?^[ \t]*WRITE>>>[ \t]*$/gm, (block) => `\u0000${blocks.push(block) - 1}`);
+      const held = reply.replace(/^[ \t]*<<<WRITE[\s\S]*?^[ \t]*WRITE>{2,}[ \t]*$/gm, (block) => `\u0000${blocks.push(block) - 1}`);
       const split = splitReactions(held);
       const { votes } = split;
       const body = workspace.saveBlocks(conversation, split.body.replace(/\u0000(\d+)/g, (m, i) => blocks[i]));
