@@ -29,6 +29,7 @@ export default function App() {
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const bottom = useRef(null);
+  const following = useRef(true); // false while you are scrolled up reading
   const [conversations, setConversations] = useState([]);
   const [chat, setChat] = useState(() => Number(localStorage.getItem('chat')) || null);
   const shown = useRef(chat);
@@ -70,6 +71,7 @@ export default function App() {
   function open(id) {
     if (id === shown.current) return;
     shown.current = id;
+    following.current = true;
     setChat(id);
     setMessages([]);
     setError('');
@@ -104,8 +106,9 @@ export default function App() {
     if (chat) localStorage.setItem('chat', String(chat));
   }, [chat]);
 
+  // New messages pull the view down only when you are already at the bottom.
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' });
+    if (following.current) bottom.current?.scrollIntoView({ block: 'end' });
   }, [messages.length]);
 
   // Pasted screenshots and dropped files join whatever is already chosen.
@@ -118,6 +121,7 @@ export default function App() {
   async function send(event) {
     event.preventDefault();
     if ((!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)) return;
+    following.current = true;
     const body = draft;
     const conversation = shown.current;
     setDraft('');
@@ -245,7 +249,12 @@ export default function App() {
         </div>
       </header>
 
-      <main>
+      <main
+        onScroll={(e) => {
+          const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
+          following.current = scrollHeight - scrollTop - clientHeight < 40;
+        }}
+      >
         {!messages.length && <p className="empty">Type a question, then ask a councilor to answer.</p>}
         {messages.map((m) => (
           <article key={m.id} className={m.author}>
