@@ -32,6 +32,12 @@ export default function App() {
   const [conversations, setConversations] = useState([]);
   const [chat, setChat] = useState(() => Number(localStorage.getItem('chat')) || null);
   const shown = useRef(chat);
+  const [theme, setTheme] = useState(() => (localStorage.getItem('theme') === 'light' ? 'light' : 'dark'));
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('theme', theme);
+  }, [theme]);
 
   const refresh = useCallback(async () => {
     try {
@@ -183,6 +189,9 @@ export default function App() {
     <div className="app">
       <header>
         <h1>AI Council</h1>
+        <button type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+          {theme === 'dark' ? '☀️ Light mode' : '🌙 Dark mode'}
+        </button>
         <div className="members" role="group" aria-label="Who you are posting as">
           <span>Post as</span>
           {MEMBERS.map((name) => (
