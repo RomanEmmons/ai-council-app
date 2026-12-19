@@ -27,7 +27,7 @@ Open http://localhost:3000. Tests: `cd backend && npm test`.
 
 A message you send as Roman goes to all three councilors unless you pick one under **Send to**.
 The first replies are independent, and a councilor with nothing useful to add may pass. The councilors then take turns reading and answering each
-other, for up to the number of **Discussion rounds** (default 2). The discussion ends early when
+other, for up to the number of **Discussion rounds** (default 1). The discussion ends early when
 all of them pass. **Stop discussion** prevents further turns; a reply already running still arrives.
 Keep the page open while they talk. Each turn is a model call and may cost money.
 

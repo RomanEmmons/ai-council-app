@@ -18,7 +18,7 @@ export default function App() {
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
   const [to, setTo] = useState('all');
-  const [rounds, setRounds] = useState(2);
+  const [rounds, setRounds] = useState(1);
   const [discussing, setDiscussing] = useState(false);
   const stopped = useRef(false);
   const [uploads, setUploads] = useState([]);
