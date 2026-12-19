@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const { openDb } = require('./dbSetup');
+const { openDb, messageTable, messageTableSchema } = require('./dbSetup');
 const { readAttachments, AttachmentError } = require('./attachments');
 const { askCouncilor, AI_MEMBERS } = require('./councilors');
 
@@ -59,8 +59,24 @@ async function createApp({ db, ask = askCouncilor }) {
     }
   }
 
-  async function listMessages() {
-    const messages = await db.all('SELECT * FROM messages ORDER BY id');
+  // The conversation a request names, or the newest one when it names none.
+  async function conversationId(value) {
+    const [row] = value === undefined
+      ? await db.all('SELECT id FROM conversations ORDER BY id DESC LIMIT 1')
+      : await db.all('SELECT id FROM conversations WHERE id = ?', [Number(value)]);
+    return row?.id;
+  }
+
+  // Takes a shared id, then writes the message into its conversation's table.
+  async function addMessage(conversation, author, body, source) {
+    const { id } = await db.run('INSERT INTO message_ids (conversation_id) VALUES (?)', [conversation]);
+    await db.run(`INSERT INTO ${messageTable(conversation)} (id, author, body, source) VALUES (?, ?, ?, ?)`,
+      [id, author, body, source]);
+    return id;
+  }
+
+  async function listMessages(conversation) {
+    const messages = await db.all(`SELECT * FROM ${messageTable(conversation)} ORDER BY id`);
     const reactions = await db.all('SELECT * FROM reactions ORDER BY member');
     const files = await db.all('SELECT id, message_id, name, truncated, mime, length(text) AS chars FROM attachments ORDER BY id');
     return messages.map((m) => ({
@@ -71,8 +87,20 @@ async function createApp({ db, ask = askCouncilor }) {
     }));
   }
 
+  app.get('/api/conversations', route(async (req, res) => {
+    res.json({ conversations: await db.all('SELECT * FROM conversations ORDER BY id DESC') });
+  }));
+
+  app.post('/api/conversations', route(async (req, res) => {
+    const { id } = await db.run("INSERT INTO conversations (title) VALUES ('New chat')");
+    await db.exec(messageTableSchema(id));
+    res.status(201).json({ id });
+  }));
+
   app.get('/api/messages', route(async (req, res) => {
-    res.json({ messages: await listMessages(), busy: [...busy] });
+    const conversation = await conversationId(req.query.conversation);
+    if (!conversation) return res.status(404).json({ error: 'No such conversation' });
+    return res.json({ messages: await listMessages(conversation), busy: [...busy] });
   }));
 
   app.get('/api/attachments/:id/image', route(async (req, res) => {
@@ -97,10 +125,12 @@ async function createApp({ db, ask = askCouncilor }) {
       if (err instanceof AttachmentError) return res.status(422).json({ error: err.message });
       throw err;
     }
-    const { id } = await db.run(
-      "INSERT INTO messages (author, body, source) VALUES (?, ?, 'typed')",
-      [author, body.trim() || '(shared a file)']
-    );
+    const conversation = await conversationId(req.body.conversation);
+    if (!conversation) return res.status(404).json({ error: 'No such conversation' });
+    const id = await addMessage(conversation, author, body.trim() || '(shared a file)', 'typed');
+    // An unnamed conversation takes its title from its first message.
+    const title = (body.trim() || attached[0].name).replace(/\s+/g, ' ').slice(0, 40);
+    await db.run("UPDATE conversations SET title = ? WHERE id = ? AND title = 'New chat'", [title, conversation]);
     for (const f of attached) {
       await db.run(
         'INSERT INTO attachments (message_id, name, text, truncated, mime, data) VALUES (?, ?, ?, ?, ?, ?)',
@@ -118,8 +148,12 @@ async function createApp({ db, ask = askCouncilor }) {
     try {
       // upTo limits what the councilor sees, so parallel replies stay independent.
       const upTo = Number.isInteger(req.body?.upTo) ? req.body.upTo : Number.MAX_SAFE_INTEGER;
+      // Bound to one conversation, so a councilor never reads another chat.
+      const conversation = await conversationId(req.body?.conversation);
+      if (!conversation) return res.status(404).json({ error: 'No such conversation' });
       const history = (
-        await db.all('SELECT * FROM messages WHERE id <= ? ORDER BY id DESC LIMIT ?', [upTo, HISTORY_LIMIT])
+        await db.all(`SELECT * FROM ${messageTable(conversation)} WHERE id <= ? ORDER BY id DESC LIMIT ?`,
+          [upTo, HISTORY_LIMIT])
       ).reverse();
       if (!history.length) return res.status(422).json({ error: 'Type a message first' });
       const files = await db.all('SELECT * FROM attachments WHERE message_id BETWEEN ? AND ? ORDER BY id', [
@@ -148,10 +182,7 @@ async function createApp({ db, ask = askCouncilor }) {
       }
       // A councilor with nothing to add says PASS, which is not posted.
       if (!body || ((discuss || optional) && /^\W*pass\W*$/i.test(body))) return res.json({ passed: true });
-      const { id } = await db.run(
-        "INSERT INTO messages (author, body, source) VALUES (?, ?, 'cli')",
-        [member, body]
-      );
+      const id = await addMessage(conversation, member, body, 'cli');
       return res.status(201).json({ id });
     } finally {
       busy.delete(member);
@@ -165,7 +196,7 @@ async function createApp({ db, ask = askCouncilor }) {
     if (!MEMBERS.includes(member) || ![1, -1, 0].includes(value)) {
       return res.status(422).json({ error: 'Invalid reaction' });
     }
-    const found = await db.all('SELECT id FROM messages WHERE id = ?', [id]);
+    const found = await db.all('SELECT id FROM message_ids WHERE id = ?', [id]);
     if (!found.length) return res.status(404).json({ error: 'No such message' });
     await setReaction(id, member, value);
     return res.json({ ok: true });

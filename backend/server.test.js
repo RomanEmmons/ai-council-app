@@ -136,6 +136,58 @@ test('images are stored, served and given to the councilor', async (t) => {
   assert.match(buildPrompt('claude', seen), /<<< IMAGE shot.png: attached image 1 >>>/);
 });
 
+test('conversations keep their messages apart', async (t) => {
+  const db = await openDb(':memory:');
+  let seen;
+  const app = await createApp({ db, ask: async (member, history) => { seen = history.map((m) => m.body); return 'ok'; } });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.on('listening', r));
+  const { port } = server.address();
+  t.after(async () => { server.close(); await db.close(); });
+  const post = (path, body) => call(port, 'POST', path, { body });
+  const bodies = async (id) => (await call(port, 'GET', `/api/messages?conversation=${id}`)).body.messages.map((m) => m.body);
+
+  await post('/api/messages', { author: 'Roman', body: 'about stocks', conversation: 1 });
+  const { id } = (await post('/api/conversations', {})).body;
+  await post('/api/messages', { author: 'Roman', body: 'about dinner', conversation: id });
+  await post('/api/ai/claude', { conversation: 1 });
+  assert.deepEqual(seen, ['about stocks']);
+  assert.deepEqual(await bodies(1), ['about stocks', 'ok']);
+  assert.deepEqual(await bodies(id), ['about dinner']);
+  const { conversations } = (await call(port, 'GET', '/api/conversations')).body;
+  assert.deepEqual(conversations.map((c) => c.title), ['about dinner', 'about stocks']);
+  assert.equal((await post('/api/messages', { author: 'Roman', body: 'x', conversation: 999 })).status, 404);
+});
+
+test('an old single-table database is moved without losing anything', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'council-old-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'old.db');
+  const sqlite3 = require('sqlite3');
+  await new Promise((resolve, reject) => {
+    const old = new sqlite3.Database(file);
+    old.exec(`
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, author TEXT NOT NULL, body TEXT NOT NULL,
+        source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT 'then');
+      CREATE TABLE reactions (message_id INTEGER NOT NULL REFERENCES messages(id), member TEXT NOT NULL,
+        value INTEGER NOT NULL, PRIMARY KEY (message_id, member));
+      CREATE TABLE attachments (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL REFERENCES messages(id),
+        name TEXT NOT NULL, text TEXT NOT NULL, truncated INTEGER NOT NULL DEFAULT 0);
+      INSERT INTO messages (id, author, body, source) VALUES (7, 'Roman', 'old question', 'typed');
+      INSERT INTO reactions VALUES (7, 'codex', 1);
+      INSERT INTO attachments (message_id, name, text) VALUES (7, 'n.txt', 'note');`,
+    (e) => (e ? reject(e) : old.close(resolve)));
+  });
+
+  await (await openDb(file)).close();
+  const db = await openDb(file); // opening again changes nothing
+  t.after(() => db.close());
+  assert.deepEqual(await db.all('SELECT id, author, body FROM messages_1'), [{ id: 7, author: 'Roman', body: 'old question' }]);
+  assert.deepEqual(await db.all('SELECT member FROM reactions'), [{ member: 'codex' }]);
+  assert.deepEqual(await db.all('SELECT name, text FROM attachments'), [{ name: 'n.txt', text: 'note' }]);
+  assert.equal((await db.run('INSERT INTO message_ids (conversation_id) VALUES (1)')).id, 8);
+});
+
 test('attached files reach the councilor as text', async (t) => {
   const db = await openDb(':memory:');
   let seen;

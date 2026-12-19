@@ -29,10 +29,22 @@ export default function App() {
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const bottom = useRef(null);
+  const [conversations, setConversations] = useState([]);
+  const [chat, setChat] = useState(() => Number(localStorage.getItem('chat')) || null);
+  const shown = useRef(chat);
 
   const refresh = useCallback(async () => {
     try {
-      const { data } = await api.get('/messages');
+      const { data: list } = await api.get('/conversations');
+      setConversations(list.conversations);
+      if (!list.conversations.some((c) => c.id === shown.current)) {
+        shown.current = list.conversations[0].id;
+        setChat(shown.current);
+      }
+      const asked = shown.current;
+      const { data } = await api.get('/messages', { params: { conversation: asked } });
+      // A slow answer for a chat you have left is dropped.
+      if (asked !== shown.current) return;
       setMessages(data.messages);
       setBusy(data.busy);
       setOffline(false);
@@ -46,6 +58,28 @@ export default function App() {
     const timer = setInterval(refresh, 3000);
     return () => clearInterval(timer);
   }, [refresh]);
+
+  function open(id) {
+    if (id === shown.current) return;
+    shown.current = id;
+    setChat(id);
+    setMessages([]);
+    setError('');
+    refresh();
+  }
+
+  async function newChat() {
+    try {
+      const { data } = await api.post('/conversations', {});
+      open(data.id);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  useEffect(() => {
+    if (chat) localStorage.setItem('chat', String(chat));
+  }, [chat]);
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: 'end' });
@@ -62,6 +96,7 @@ export default function App() {
     event.preventDefault();
     if ((!draft.trim() && !hasFiles) || (member === 'Roman' && waiting)) return;
     const body = draft;
+    const conversation = shown.current;
     setDraft('');
     setError('');
     let id;
@@ -71,7 +106,7 @@ export default function App() {
         ...(await Promise.all(uploads.map(async (f) => ({ name: f.name, data: await toBase64(f) })))),
         ...paths.split('\n').filter((p) => p.trim()).map((path) => ({ path })),
       ];
-      ({ data: { id } } = await api.post('/messages', { author: member, body, files }));
+      ({ data: { id } } = await api.post('/messages', { author: member, body, files, conversation }));
       if (member === 'Roman') {
         setUploads([]);
         setPaths('');
@@ -85,22 +120,23 @@ export default function App() {
     refresh();
     // Only your own messages call the councilors. Each sees the chat up to this
     // message, so none of them reads another's answer first.
-    if (member === 'Roman') discuss(to === 'all' ? AI_MEMBERS : [to], id);
+    if (member === 'Roman') discuss(to === 'all' ? AI_MEMBERS : [to], id, conversation);
   }
 
   // First replies run together and unseen by each other. Then the councilors
   // take turns reading the chat and answering, until all pass, the round limit
   // is reached, or Stop is pressed.
-  async function discuss(names, id) {
+  // The replies stay in the chat the message was sent in, even if you switch.
+  async function discuss(names, id, conversation) {
     stopped.current = false;
     setDiscussing(true);
     // A councilor you picked by name must answer; with all three, any may pass.
-    const first = await Promise.all(names.map((name) => ask(name, { upTo: id, optional: names.length > 1 })));
+    const first = await Promise.all(names.map((name) => ask(name, { conversation, upTo: id, optional: names.length > 1 })));
     for (let round = 0; round < rounds && names.length > 1 && first.some(Boolean); round += 1) {
       let posted = 0;
       for (const name of names) {
         if (stopped.current) break;
-        if (await ask(name, { discuss: true })) posted += 1;
+        if (await ask(name, { conversation, discuss: true })) posted += 1;
       }
       if (stopped.current || !posted) break;
     }
@@ -135,6 +171,15 @@ export default function App() {
   }
 
   return (
+    <div className="layout">
+    <nav aria-label="Conversations">
+      <button type="button" className="new" onClick={newChat}>+ New chat</button>
+      {conversations.map((c) => (
+        <button type="button" key={c.id} className="chat" aria-current={c.id === chat} title={c.title} onClick={() => open(c.id)}>
+          {c.title}
+        </button>
+      ))}
+    </nav>
     <div className="app">
       <header>
         <h1>AI Council</h1>
@@ -194,7 +239,7 @@ export default function App() {
         {error && <p className="error" role="alert">{error}</p>}
         <div className="ask">
           {AI_MEMBERS.map((name) => (
-            <button key={name} className={`chip ${name}`} disabled={discussing || busy.includes(name) || !messages.length} onClick={() => { setError(''); ask(name); }}>
+            <button key={name} className={`chip ${name}`} disabled={discussing || busy.includes(name) || !messages.length} onClick={() => { setError(''); ask(name, { conversation: chat }); }}>
               {busy.includes(name) ? `${name} is thinking…` : `Ask ${name}`}
             </button>
           ))}
@@ -262,6 +307,7 @@ export default function App() {
         </form>
       </footer>
       <Tooltip id="who" />
+    </div>
     </div>
   );
 }

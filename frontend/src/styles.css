@@ -8,7 +8,13 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
-.app { height: 100dvh; max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; padding: 0 12px; }
+.layout { display: flex; height: 100dvh; }
+nav { width: 200px; flex: none; overflow-y: auto; border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+nav button { border-radius: 6px; text-align: left; padding: 4px 8px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+nav .chat { border-color: transparent; background: none; }
+nav .chat[aria-current='true'] { border-color: var(--line); background: var(--card); font-weight: 600; }
+.app { height: 100%; flex: 1; min-width: 0; max-width: 1200px; margin: 0 auto; display: flex; flex-direction: column; padding: 0 12px; }
+@media (max-width: 600px) { nav { width: 120px; } }
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; border-bottom: 1px solid var(--line); padding: 6px 0; }
 h1 { font-size: 15px; margin: 0; }
 .members, .ask, .reactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
