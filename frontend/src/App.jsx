@@ -373,7 +373,12 @@ export default function App() {
         onDrop={(e) => { e.preventDefault(); addFiles(e, [...e.dataTransfer.files]); }}
       >
         {offline && <p className="error">Cannot reach the backend. Is it running?</p>}
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && (
+          <div className="error closable" role="alert">
+            <span>{error}</span>
+            <button type="button" aria-label="Close error" title="Close" onClick={() => setError('')}>✕</button>
+          </div>
+        )}
         <div className="toolbar">
           <div className="ask">
             {AI_MEMBERS.map((name) => (

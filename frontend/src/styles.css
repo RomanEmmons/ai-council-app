@@ -61,3 +61,6 @@ select { font: inherit; color: var(--text); background: var(--card); border: 1px
 .shot { display: block; max-width: 100%; max-height: 240px; border-radius: 6px; margin: 4px 0; }
 .file { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
 .error { color: #d92d20; margin: 0; white-space: pre-wrap; }
+.closable { display: flex; gap: 8px; align-items: flex-start; }
+.closable span { flex: 1; min-width: 0; max-height: 8rem; overflow-y: auto; overflow-wrap: anywhere; }
+.closable button { flex: none; }
