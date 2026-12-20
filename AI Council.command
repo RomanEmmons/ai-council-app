@@ -1,6 +1,7 @@
 #!/bin/zsh -il
 # Starts the AI Council app if it isn't running, then opens it in the browser.
-app="$HOME/ai-council-app"
+# The project is the folder holding this file, also when started through a link.
+app="${0:A:h}"
 logs="$HOME/Library/Logs/ai-council"
 mkdir -p "$logs"
 

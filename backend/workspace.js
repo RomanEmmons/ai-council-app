@@ -7,7 +7,7 @@ const path = require('path');
 const { readAttachments } = require('./attachments');
 
 // Outside the repository, so chat files are never committed.
-const FILES_ROOT = process.env.COUNCIL_FILES || path.join(os.homedir(), 'AI Council Files');
+const FILES_ROOT = path.resolve(process.env.COUNCIL_FILES || path.join(os.homedir(), 'AI Council Files'));
 
 const WRITABLE = new Set([
   '.md', '.txt', '.csv', '.tsv', '.json', '.html', '.css', '.js', '.jsx', '.ts', '.tsx',

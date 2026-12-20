@@ -102,7 +102,7 @@ cd frontend && npm install && npm start
 
 Open http://localhost:3000. Run the tests with `cd backend && npm test`.
 
-On macOS, `AI Council.command` starts both with a double-click. It expects the project at `~/ai-council-app`.
+On macOS, `AI Council.command` starts both with a double-click. It works from wherever the project is, also through a link to it.
 
 ## Using it
 
@@ -117,7 +117,11 @@ On macOS, `AI Council.command` starts both with a double-click. It expects the p
 
 - **Attachments:** `.pdf`, `.csv`, `.tsv`, `.txt`, `.md` and images, up to 5 files of 15 MB each per
   message. PDF text is extracted (no OCR for scanned pages) and capped at 100,000 characters per file.
-- **Chat folder:** `~/AI Council Files/chat-<number>`. The models can read it and write text files there, and
+- **Shared folder (optional):** put `COUNCIL_SHARED=/path/to/folder` in a `.env` file at the project root and
+  every chat can read that folder, without changing it. Each reply gets the list of files and the text of the ones
+  that match the discussion, including PDFs and Excel sheets; name an image to show it. Hidden files are skipped.
+  Whatever is read is sent to the provider of the model you ask.
+- **Chat folder:** `~/AI Council Files/chat-<number>` (change it with `COUNCIL_FILES`). The models can read it and write text files there, and
   their replies link to them. Earlier versions are kept in `.history`.
 - **Long chats:** older messages are summarized in blocks of 40 by Claude Haiku, in the background.
   The newest 40 messages and your short messages are sent whole. Summaries can lose detail.

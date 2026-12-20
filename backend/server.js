@@ -2,10 +2,18 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
+
+// Local settings, such as which folders to use. Paths in it start at the project folder.
+if (require.main === module && fs.existsSync(path.join(__dirname, '..', '.env'))) {
+  process.chdir(path.join(__dirname, '..'));
+  process.loadEnvFile('.env');
+}
+
 const { openDb, messageTable, messageTableSchema } = require('./dbSetup');
 const { readAttachments, AttachmentError } = require('./attachments');
 const { askCouncilor, askSummary, AI_MEMBERS, MODELS } = require('./councilors');
 const workspace = require('./workspace');
+const { readShared } = require('./shared');
 const { compact, summarizeOld } = require('./memory');
 
 const PORT = Number(process.env.PORT) || 3001;
@@ -27,7 +35,7 @@ function splitReactions(reply) {
 }
 
 // summarize is left out by default, so nothing is summarized unless it is given.
-async function createApp({ db, ask = askCouncilor, summarize }) {
+async function createApp({ db, ask = askCouncilor, summarize, sharedRoot = process.env.COUNCIL_SHARED }) {
   const app = express();
   const busy = new Set();
 
@@ -217,8 +225,24 @@ async function createApp({ db, ask = askCouncilor, summarize }) {
       try {
         const summaries = await db.all('SELECT * FROM summaries WHERE conversation_id = ? ORDER BY from_id', [conversation]);
         const sent = compact(history, summaries);
+        let shared;
+        if (sharedRoot) {
+          // What Roman last asked and the latest replies decide which files are sent.
+          const romans = history.filter((m) => m.author === 'Roman').slice(-2);
+          shared = await readShared({
+            root: path.resolve(sharedRoot),
+            exclude: [path.resolve(workspace.FILES_ROOT)], // each chat's own files stay its own
+            query: [...romans, ...history.slice(-2)].map((m) => m.body).join('\n'),
+          });
+          // Images asked for by name travel with Roman's latest message.
+          const asked = sent.history.findLastIndex((m) => m.author === 'Roman');
+          if (asked >= 0 && shared.images.length) {
+            const m = sent.history[asked];
+            sent.history = sent.history.with(asked, { ...m, files: [...(m.files || []), ...shared.images] });
+          }
+        }
         reply = await ask(member, sent.history, {
-          discuss, optional, model, summary: sent.summary, workspace: await workspace.readWorkspace(conversation),
+          discuss, optional, model, summary: sent.summary, workspace: await workspace.readWorkspace(conversation), shared,
         });
       } catch (err) {
         return res.status(502).json({ error: err.message });

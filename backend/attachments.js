@@ -93,4 +93,4 @@ async function readAttachments(files = []) {
   return results;
 }
 
-module.exports = { readAttachments, AttachmentError, TYPES };
+module.exports = { readAttachments, AttachmentError, TYPES, IMAGE_TYPES };

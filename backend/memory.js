@@ -99,4 +99,4 @@ async function summarizeOld(db, table, conversation, summarize) {
   }
 }
 
-module.exports = { compact, summarizeOld, search, RECENT, BLOCK };
+module.exports = { search, compact, summarizeOld, search, RECENT, BLOCK };
